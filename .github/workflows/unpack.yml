@@ -1,0 +1,73 @@
+name: Unpack project zip
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "*.zip"
+
+permissions:
+  contents: write
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack zip(s) into the repository root
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then
+            echo "No zip found in repository root"
+            exit 0
+          fi
+          for z in "${zips[@]}"; do
+            rm -rf "$RUNNER_TEMP/unpack" && mkdir -p "$RUNNER_TEMP/unpack"
+            unzip -q "$z" -d "$RUNNER_TEMP/unpack"
+            src="$RUNNER_TEMP/unpack"
+            if [ -d "$RUNNER_TEMP/unpack/rigging-studio" ]; then
+              src="$RUNNER_TEMP/unpack/rigging-studio"
+            fi
+            cp -a "$src"/. "$GITHUB_WORKSPACE"/
+            rm -f "$z"
+            echo "Unpacked $z"
+          done
+
+      - name: Vendor three.js if missing
+        run: |
+          set -euo pipefail
+          WS="$GITHUB_WORKSPACE"
+          VERSION="0.160.0"
+          if [ -f "$WS/vendor/three/build/three.module.js" ]; then
+            echo "three.js already vendored"
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/three" && cd "$RUNNER_TEMP/three"
+          npm pack "three@$VERSION" --silent
+          tar -xzf three-*.tgz
+          PKG="$RUNNER_TEMP/three/package"
+          rm -rf "$WS/vendor/three"
+          mkdir -p "$WS/vendor/three/build" "$WS/vendor/three/examples"
+          cp -a "$PKG/build/." "$WS/vendor/three/build/"
+          cp -a "$PKG/examples/jsm" "$WS/vendor/three/examples/jsm"
+          cp "$PKG/LICENSE" "$WS/vendor/three/LICENSE"
+          echo "$VERSION" > "$WS/vendor/three/VERSION"
+          test -f "$WS/vendor/three/build/three.module.js"
+          test -f "$WS/vendor/three/examples/jsm/controls/OrbitControls.js"
+
+      - name: Commit changes
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Nothing to commit"
+          else
+            git commit -m "Unpack project and vendor three.js"
+            git push
+          fi
