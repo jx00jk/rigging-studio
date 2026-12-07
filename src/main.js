@@ -1,0 +1,354 @@
+// App shell: wires the UI to the viewport, importer and project store.
+// The 3D engine (three.js) is loaded lazily, so if the CDN is unreachable the
+// UI still opens and explains what is missing instead of showing a blank page.
+
+import { t, setLang, getLang, applyI18n } from './i18n.js';
+import { computeStats } from './stats.js';
+import { createProjectStore } from './project.js';
+import { baseName, formatBytes } from './fileTypes.js';
+import { getRigSystems } from './rig/registry.js';
+
+const $ = (id) => document.getElementById(id);
+const els = {
+  viewport: $('viewport'),
+  empty: $('emptyState'),
+  fileInput: $('fileInput'),
+  sampleBtn: $('sampleBtn'),
+  resetCam: $('resetCamBtn'),
+  removeBtn: $('removeBtn'),
+  panelBtn: $('panelBtn'),
+  closePanel: $('closePanelBtn'),
+  langBtn: $('langBtn'),
+  panel: $('panel'),
+  infoTab: $('infoTab'),
+  projectsTab: $('projectsTab'),
+  fileLine: $('fileLine'),
+  statsGrid: $('statsGrid'),
+  importErrors: $('importErrors'),
+  projectList: $('projectList'),
+  toast: $('toast')
+};
+
+const store = createProjectStore();
+
+let viewport = null;          // created once the 3D engine loads
+let viewportError = null;
+let engineModule = null;      // { createViewport } from viewport.js
+let importerModule = null;    // { parseModelFile } from importer.js
+let current = null;           // open project meta (null when nothing is open)
+let liveStats = null;         // stats for the model currently in the scene
+let cameraSaveTimer = null;
+let infoTimer = null;
+
+// ---------- helpers ----------
+
+let toastTimer = null;
+function toast(message, { error = false, ms = 2600 } = {}) {
+  els.toast.textContent = message;
+  els.toast.classList.toggle('error', error);
+  els.toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { els.toast.hidden = true; }, ms);
+}
+
+function setEmpty(visible) {
+  els.empty.classList.toggle('hidden', !visible);
+}
+
+async function ensureEngine() {
+  if (viewport) return viewport;
+  if (viewportError) throw viewportError;
+  try {
+    engineModule ||= await import('./viewport.js');
+    importerModule ||= await import('./importer.js');
+    viewport = engineModule.createViewport(els.viewport, { onCameraChange: scheduleCameraSave });
+    return viewport;
+  } catch (err) {
+    viewportError = err;
+    throw err;
+  }
+}
+
+function errorMessage(err) {
+  if (err?.code === 'webgl') return t('webglFailed');
+  if (err?.code && t(`errors.${err.code}`) !== `errors.${err.code}`) return t(`errors.${err.code}`);
+  if (err instanceof TypeError || /three|Failed to fetch|import/i.test(String(err?.message))) return t('engineFailed');
+  return t('unknownError');
+}
+
+// ---------- stats panel ----------
+
+function renderStats() {
+  const s = liveStats;
+  const fileInfo = current
+    ? `${current.fileName} · ${formatBytes(current.fileSize)}`
+    : t('noFile');
+  els.fileLine.textContent = fileInfo;
+
+  const labels = t('statsLabels');
+  const fmt = (n) => (typeof n === 'number' ? n.toLocaleString(getLang() === 'ar' ? 'ar-EG' : 'en-US') : '—');
+  const memory = performance.memory ? (performance.memory.usedJSHeapSize / (1024 * 1024)).toFixed(1) : '—';
+
+  const rows = [
+    ['meshes', s?.meshes],
+    ['vertices', s?.vertices],
+    ['triangles', s?.triangles],
+    ['materials', s?.materials],
+    ['textures', s?.textures],
+    ['bones', s?.bones],
+    ['skinnedMeshes', s?.skinnedMeshes],
+    ['animations', s?.animations],
+    ['objects', s?.objects],
+    ['fps', viewport ? viewport.getFps() : '—'],
+    ['memory', memory]
+  ];
+
+  els.statsGrid.innerHTML = rows
+    .map(([key, val]) => `<div class="stat"><div class="v">${fmt(val)}</div><div class="k">${labels[key]}</div></div>`)
+    .join('');
+}
+
+function startInfoRefresh() {
+  stopInfoRefresh();
+  infoTimer = setInterval(() => {
+    if (!els.panel.hidden && !els.infoTab.hidden) renderStats();
+  }, 700);
+}
+function stopInfoRefresh() {
+  clearInterval(infoTimer);
+  infoTimer = null;
+}
+
+// ---------- projects panel ----------
+
+async function renderProjects() {
+  const projects = await store.list();
+  const activeId = current?.id;
+  if (!projects.length) {
+    els.projectList.innerHTML = `<div class="empty-list">${t('noProjects')}</div>`;
+    return;
+  }
+  els.projectList.innerHTML = '';
+  for (const p of projects) {
+    const card = document.createElement('div');
+    card.className = 'project' + (p.id === activeId ? ' active' : '');
+
+    const name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = p.name;
+
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const date = new Date(p.updatedAt).toLocaleString(getLang() === 'ar' ? 'ar-EG' : 'en-US');
+    meta.textContent = `${p.fileName} · ${formatBytes(p.fileSize)} · ${date}`;
+
+    const row = document.createElement('div');
+    row.className = 'row';
+
+    const openBtn = document.createElement('button');
+    openBtn.className = 'btn primary';
+    openBtn.textContent = t('open');
+    openBtn.disabled = p.id === activeId;
+    openBtn.addEventListener('click', () => openProject(p.id));
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'btn danger';
+    delBtn.textContent = t('delete');
+    delBtn.addEventListener('click', () => deleteProject(p.id));
+
+    row.append(openBtn, delBtn);
+    card.append(name, meta, row);
+    els.projectList.appendChild(card);
+  }
+}
+
+async function deleteProject(id) {
+  if (!confirm(t('confirmDelete'))) return;
+  await store.remove(id);
+  if (current?.id === id) closeCurrent();
+  toast(t('deleted'));
+  renderProjects();
+}
+
+// ---------- open / import / close ----------
+
+async function importFile(file) {
+  toast(t('loading'), { ms: 60000 });
+  try {
+    await ensureEngine();
+    const { object, animations, format } = await importerModule.parseModelFile(file);
+    const stats = computeStats(object, { animations: animations.length });
+
+    const meta = await store.create({
+      name: baseName(file.name),
+      file,
+      stats,
+      cameraState: null
+    });
+
+    viewport.setModel(object);
+    liveStats = stats;
+    current = meta;
+    setEmpty(false);
+    els.importErrors.hidden = true;
+    renderStats();
+    renderProjects();
+    toast(`${t('imported')} · ${format}`);
+  } catch (err) {
+    console.error(err);
+    els.importErrors.hidden = false;
+    els.importErrors.textContent = errorMessage(err);
+    toast(errorMessage(err), { error: true, ms: 5000 });
+  }
+}
+
+async function openProject(id) {
+  toast(t('loading'), { ms: 60000 });
+  try {
+    const meta = await store.getMeta(id);
+    const file = await store.getFile(id);
+    if (!meta || !file) throw new Error('missing project');
+    await ensureEngine();
+    const { object, animations } = await importerModule.parseModelFile(file);
+    const stats = computeStats(object, { animations: animations.length });
+
+    viewport.setModel(object);
+    if (meta.cameraState) viewport.setCameraState(meta.cameraState);
+    liveStats = stats;
+    current = meta;
+    store.setLastProjectId(id);
+    setEmpty(false);
+    els.importErrors.hidden = true;
+    renderStats();
+    renderProjects();
+    toast(t('imported'));
+  } catch (err) {
+    console.error(err);
+    toast(errorMessage(err), { error: true, ms: 5000 });
+  }
+}
+
+function closeCurrent() {
+  viewport?.clearModel();
+  current = null;
+  liveStats = null;
+  store.setLastProjectId(null);
+  setEmpty(true);
+  renderStats();
+}
+
+function removeModel() {
+  if (!current && !viewport?.hasModel()) return;
+  closeCurrent();
+  toast(t('removed'));
+  renderProjects();
+}
+
+function scheduleCameraSave() {
+  if (!current || !viewport) return;
+  clearTimeout(cameraSaveTimer);
+  cameraSaveTimer = setTimeout(async () => {
+    if (!current) return;
+    await store.update(current.id, { cameraState: viewport.getCameraState() });
+  }, 500);
+}
+
+// ---------- panel / tabs ----------
+
+function showPanel(tab) {
+  els.panel.hidden = false;
+  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  els.infoTab.hidden = tab !== 'info';
+  els.projectsTab.hidden = tab !== 'projects';
+  if (tab === 'info') {
+    renderStats();
+    startInfoRefresh();
+  } else {
+    stopInfoRefresh();
+    renderProjects();
+  }
+}
+
+function hidePanel() {
+  els.panel.hidden = true;
+  stopInfoRefresh();
+}
+
+// ---------- wiring ----------
+
+els.fileInput.addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = ''; // allow picking the same file again
+  if (file) importFile(file);
+});
+
+els.resetCam.addEventListener('click', () => {
+  if (!viewport) return;
+  viewport.resetCamera();
+  scheduleCameraSave();
+});
+
+els.removeBtn.addEventListener('click', removeModel);
+
+els.sampleBtn.addEventListener('click', async () => {
+  try {
+    const res = await fetch('./assets/test_mannequin.glb');
+    if (!res.ok) throw new Error('sample missing');
+    const blob = await res.blob();
+    await importFile(new File([blob], 'test_mannequin.glb', { type: 'model/gltf-binary' }));
+  } catch (err) {
+    console.error(err);
+    toast(t('unknownError'), { error: true, ms: 5000 });
+  }
+});
+
+els.panelBtn.addEventListener('click', () => {
+  if (els.panel.hidden) showPanel('info');
+  else hidePanel();
+});
+els.closePanel.addEventListener('click', hidePanel);
+
+document.querySelectorAll('.tab').forEach((btn) => {
+  btn.addEventListener('click', () => showPanel(btn.dataset.tab));
+});
+
+els.langBtn.addEventListener('click', () => {
+  setLang(getLang() === 'ar' ? 'en' : 'ar');
+  els.langBtn.textContent = getLang() === 'ar' ? 'EN' : 'AR';
+  renderStats();
+  renderProjects();
+});
+
+// ---------- startup ----------
+
+async function restoreLastProject() {
+  const id = store.getLastProjectId();
+  if (!id) return;
+  const meta = await store.getMeta(id);
+  if (meta) await openProject(id);
+  else store.setLastProjectId(null);
+}
+
+async function boot() {
+  setLang(getLang());
+  applyI18n(document);
+  els.langBtn.textContent = getLang() === 'ar' ? 'EN' : 'AR';
+  setEmpty(true);
+  renderStats();
+
+  // Expose rig-system slots for later phases (none registered yet).
+  window.rigstudio = { store, getRigSystems };
+
+  try {
+    await restoreLastProject();
+  } catch (err) {
+    console.error(err);
+    toast(errorMessage(err), { error: true, ms: 5000 });
+  }
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('SW failed', err));
+  }
+}
+
+boot();

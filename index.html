@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0e1116">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Rigging Studio</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three/build/three.module.js",
+      "three/addons/": "./vendor/three/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand" data-i18n="appName">RIGGING STUDIO</div>
+    <div class="actions">
+      <label class="btn primary" id="importBtn">
+        <span data-i18n="import">استيراد</span>
+        <input type="file" id="fileInput" accept=".glb,.gltf,.obj" hidden>
+      </label>
+      <button class="btn" id="resetCamBtn" data-i18n="resetCam">الكاميرا</button>
+      <button class="btn" id="removeBtn" data-i18n="remove">إزالة</button>
+      <button class="btn" id="panelBtn" data-i18n="panel">اللوحة</button>
+      <button class="btn ghost" id="langBtn">EN</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <div id="viewport" class="viewport"></div>
+    <div id="emptyState" class="empty">
+      <h2 data-i18n="emptyTitle">لا يوجد نموذج مفتوح</h2>
+      <p data-i18n="emptyBody">اضغط «استيراد» واختر ملف GLB أو glTF أو OBJ من هاتفك.</p>
+      <button class="btn primary sample-btn" id="sampleBtn" data-i18n="sample">تجربة بنموذج جاهز</button>
+    </div>
+    <div id="toast" class="toast" hidden></div>
+  </main>
+
+  <section id="panel" class="sheet" hidden>
+    <div class="sheet-head">
+      <nav class="tabs">
+        <button class="tab active" data-tab="info" data-i18n="tabInfo">المعلومات</button>
+        <button class="tab" data-tab="projects" data-i18n="tabProjects">المشاريع</button>
+      </nav>
+      <button class="icon-btn" id="closePanelBtn" aria-label="close">✕</button>
+    </div>
+
+    <div id="infoTab" class="tab-body">
+      <div class="file-line" id="fileLine" data-i18n="noFile">لا يوجد ملف مفتوح</div>
+      <div class="grid" id="statsGrid"></div>
+      <div class="errors" id="importErrors" hidden></div>
+    </div>
+
+    <div id="projectsTab" class="tab-body" hidden>
+      <div class="list" id="projectList"></div>
+    </div>
+  </section>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
