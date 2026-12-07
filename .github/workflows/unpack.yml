@@ -32,6 +32,8 @@ jobs:
             if [ -d "$RUNNER_TEMP/unpack/rigging-studio" ]; then
               src="$RUNNER_TEMP/unpack/rigging-studio"
             fi
+            # Never copy .github from the zip: GitHub blocks the default token from changing workflow files.
+            rm -rf "$src/.github"
             cp -a "$src"/. "$GITHUB_WORKSPACE"/
             rm -f "$GITHUB_WORKSPACE/$z"
             echo "Unpacked $z"
