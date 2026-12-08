@@ -102,6 +102,7 @@ async function ensureEngine() {
     } catch (err) {
       // The armature tools are optional: the viewer keeps working without them.
       console.error('armature UI failed to load', err);
+      toast(`Armature: ${err.message}`, { error: true, ms: 8000 });
     }
     return viewport;
   } catch (err) {
@@ -113,7 +114,9 @@ async function ensureEngine() {
 function errorMessage(err) {
   if (err?.code === 'webgl') return t('webglFailed');
   if (err?.code && t(`errors.${err.code}`) !== `errors.${err.code}`) return t(`errors.${err.code}`);
-  if (err instanceof TypeError || /three|Failed to fetch|import/i.test(String(err?.message))) return t('engineFailed');
+  if (err instanceof TypeError || /three|Failed to fetch|import/i.test(String(err?.message))) {
+    return `${t('engineFailed')} [${err?.message}]`;
+  }
   return t('unknownError');
 }
 
