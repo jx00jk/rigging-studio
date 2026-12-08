@@ -1,0 +1,460 @@
+// Armature data store: the single source of truth for bones.
+// Every mutation goes through commit(), which validates the result, records
+// undo history, and notifies listeners. Selection and mode are not undoable.
+
+import { MIN_BONE_LENGTH, boneLength, boneDirection } from './skeleton.js';
+import { qFromEulerDeg as qFromEulerDegLocal, qrotate as qrotateLocal } from './math.js';
+
+const HISTORY_LIMIT = 100;
+export const STATE_VERSION = 1;
+
+export class ArmatureError extends Error {
+  constructor(code, message) {
+    super(message || code);
+    this.code = code;
+  }
+}
+
+function emptyState() {
+  return { version: STATE_VERSION, nextId: 1, activeArmatureId: null, armatures: [] };
+}
+
+function cloneState(s) {
+  return JSON.parse(JSON.stringify(s));
+}
+
+function findArmature(state, armId) {
+  const arm = state.armatures.find((a) => a.id === armId);
+  if (!arm) throw new ArmatureError('noArmature', 'armature not found');
+  return arm;
+}
+
+function findBone(arm, boneId) {
+  const b = arm.bones.find((x) => x.id === boneId);
+  if (!b) throw new ArmatureError('noBone', 'bone not found');
+  return b;
+}
+
+function newId(state, prefix) {
+  const id = `${prefix}${state.nextId}`;
+  state.nextId += 1;
+  return id;
+}
+
+function uniqueName(arm, base, exceptId = null) {
+  const taken = new Set(arm.bones.filter((b) => b.id !== exceptId).map((b) => b.name));
+  if (!base || !base.trim()) base = 'Bone';
+  base = base.trim();
+  if (!taken.has(base)) return base;
+  let i = 1;
+  while (taken.has(`${base}.${String(i).padStart(3, '0')}`)) i += 1;
+  return `${base}.${String(i).padStart(3, '0')}`;
+}
+
+function isDescendant(arm, candidateId, ancestorId) {
+  // true if candidateId is ancestorId or sits below it
+  let cur = arm.bones.find((b) => b.id === candidateId);
+  const seen = new Set();
+  while (cur && cur.parent != null) {
+    if (cur.parent === ancestorId) return true;
+    if (seen.has(cur.id)) return true;
+    seen.add(cur.id);
+    cur = arm.bones.find((b) => b.id === cur.parent);
+  }
+  return candidateId === ancestorId;
+}
+
+// Left/right name mirroring: Arm.L <-> Arm.R, _L/_R, -L/-R, Left/Right.
+export function mirrorName(name) {
+  const swaps = [
+    [/\.L$/, '.R'], [/\.R$/, '.L'],
+    [/_L$/, '_R'], [/_R$/, '_L'],
+    [/-L$/, '-R'], [/-R$/, '-L'],
+    [/Left/, 'Right'], [/Right/, 'Left'],
+    [/left/, 'right'], [/right/, 'left']
+  ];
+  for (const [re, rep] of swaps) {
+    if (re.test(name)) return name.replace(re, rep);
+  }
+  return `${name}_mirror`;
+}
+
+function mirrorPoint(p, axis) {
+  const q = [...p];
+  const i = { x: 0, y: 1, z: 2 }[axis];
+  q[i] = -q[i];
+  return q;
+}
+
+export function createArmatureStore(initial = null) {
+  let state = initial ? cloneState(initial) : emptyState();
+  const past = [];
+  const future = [];
+  const listeners = new Set();
+  let selection = { armatureId: null, boneIds: [], activeBoneId: null };
+  let mode = 'object'; // 'object' | 'edit' | 'pose'
+
+  function emit() {
+    for (const fn of listeners) fn(api);
+  }
+
+  // Drop any selection that points at an armature or bone no longer present (after undo/redo/load).
+  function sanitizeSelection() {
+    const arm = state.armatures.find((a) => a.id === selection.armatureId);
+    if (!arm) {
+      selection = { armatureId: null, boneIds: [], activeBoneId: null };
+      return;
+    }
+    const ids = new Set(arm.bones.map((b) => b.id));
+    const boneIds = selection.boneIds.filter((id) => ids.has(id));
+    const activeBoneId = ids.has(selection.activeBoneId) ? selection.activeBoneId : (boneIds[boneIds.length - 1] ?? null);
+    selection = { armatureId: arm.id, boneIds, activeBoneId };
+    if (state.activeArmatureId == null || !state.armatures.some((a) => a.id === state.activeArmatureId)) {
+      state.activeArmatureId = arm.id;
+    }
+  }
+
+  function commit(mutator) {
+    const next = cloneState(state);
+    const result = mutator(next);
+    validate(next);
+    past.push(state);
+    if (past.length > HISTORY_LIMIT) past.shift();
+    future.length = 0;
+    state = next;
+    sanitizeSelection();
+    emit();
+    return result;
+  }
+
+  function validate(s) {
+    for (const arm of s.armatures) {
+      const names = new Set();
+      const ids = new Set();
+      for (const b of arm.bones) {
+        if (ids.has(b.id)) throw new ArmatureError('dupId', 'duplicate bone id');
+        ids.add(b.id);
+        if (names.has(b.name)) throw new ArmatureError('dupName', 'duplicate bone name');
+        names.add(b.name);
+        if (b.parent != null && !arm.bones.some((x) => x.id === b.parent)) {
+          throw new ArmatureError('badParent', 'parent missing');
+        }
+        if (boneLength(b) < MIN_BONE_LENGTH) throw new ArmatureError('zeroLength', 'bone too short');
+      }
+      // cycle check
+      for (const b of arm.bones) {
+        let cur = b, steps = 0;
+        while (cur && cur.parent != null) {
+          cur = arm.bones.find((x) => x.id === cur.parent);
+          if (++steps > arm.bones.length) throw new ArmatureError('cycle', 'cycle in hierarchy');
+        }
+      }
+    }
+  }
+
+  const api = {
+    // ---------- read ----------
+    getState: () => cloneState(state),
+    getSelection: () => ({ ...selection, boneIds: [...selection.boneIds] }),
+    getMode: () => mode,
+    canUndo: () => past.length > 0,
+    canRedo: () => future.length > 0,
+    getArmature(armId) {
+      const a = state.armatures.find((x) => x.id === armId);
+      return a ? cloneState(a) : null;
+    },
+    activeArmature() {
+      return state.armatures.find((a) => a.id === state.activeArmatureId) || null;
+    },
+
+    // ---------- load / persist ----------
+    load(newState) {
+      state = newState ? cloneState(newState) : emptyState();
+      validate(state);
+      past.length = 0;
+      future.length = 0;
+      selection = { armatureId: null, boneIds: [], activeBoneId: null };
+      emit();
+    },
+
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+
+    // ---------- selection & mode (not undoable) ----------
+    setMode(next) {
+      if (!['object', 'edit', 'pose'].includes(next)) throw new ArmatureError('badMode');
+      mode = next;
+      emit();
+    },
+
+    selectBone(armId, boneId, { additive = false } = {}) {
+      const arm = findArmature(state, armId);
+      if (boneId == null) {
+        selection = { armatureId: armId, boneIds: [], activeBoneId: null };
+      } else {
+        findBone(arm, boneId);
+        let ids = additive && selection.armatureId === armId ? [...selection.boneIds] : [];
+        if (ids.includes(boneId)) ids = ids.filter((x) => x !== boneId);
+        else ids.push(boneId);
+        selection = {
+          armatureId: armId,
+          boneIds: ids,
+          activeBoneId: ids.includes(boneId) ? boneId : (ids[ids.length - 1] ?? null)
+        };
+      }
+      state.activeArmatureId = armId;
+      emit();
+    },
+
+    setActiveArmature(armId) {
+      findArmature(state, armId);
+      state.activeArmatureId = armId;
+      selection = { armatureId: armId, boneIds: [], activeBoneId: null };
+      emit();
+    },
+
+    // ---------- armatures ----------
+    createArmature(name = 'Armature') {
+      return commit((s) => {
+        const id = newId(s, 'a');
+        const n = s.armatures.filter((a) => a.name.startsWith(name)).length;
+        s.armatures.push({ id, name: n ? `${name}.${String(n + 1).padStart(3, '0')}` : name, bones: [] });
+        s.activeArmatureId = id;
+        return id;
+      });
+    },
+
+    renameArmature(armId, name) {
+      commit((s) => {
+        findArmature(s, armId).name = (name || '').trim() || 'Armature';
+      });
+    },
+
+    deleteArmature(armId) {
+      commit((s) => {
+        findArmature(s, armId);
+        s.armatures = s.armatures.filter((a) => a.id !== armId);
+        if (s.activeArmatureId === armId) s.activeArmatureId = s.armatures[0]?.id ?? null;
+      });
+    },
+
+    // ---------- bones ----------
+    // Adds a bone with explicit head/tail (armature space).
+    addBone(armId, { name, head, tail, parent = null }) {
+      return commit((s) => {
+        const arm = findArmature(s, armId);
+        if (parent != null) findBone(arm, parent);
+        const id = newId(s, 'b');
+        arm.bones.push({
+          id,
+          name: uniqueName(arm, name || 'Bone'),
+          parent,
+          head: [...head],
+          tail: [...tail],
+          pose: [0, 0, 0]
+        });
+        return id;
+      });
+    },
+
+    // Adds a child that continues the parent's direction for `length`.
+    addChildBone(armId, parentId, { length = 0.3, name } = {}) {
+      return commit((s) => {
+        const arm = findArmature(s, armId);
+        const parent = findBone(arm, parentId);
+        const dir = boneLength(parent) > MIN_BONE_LENGTH ? boneDirection(parent) : [0, 1, 0];
+        const head = [...parent.tail];
+        const tail = [head[0] + dir[0] * length, head[1] + dir[1] * length, head[2] + dir[2] * length];
+        const id = newId(s, 'b');
+        arm.bones.push({
+          id,
+          name: uniqueName(arm, name || `${parent.name}.child`),
+          parent: parentId,
+          head,
+          tail,
+          pose: [0, 0, 0]
+        });
+        return id;
+      });
+    },
+
+    renameBone(armId, boneId, name) {
+      commit((s) => {
+        const arm = findArmature(s, armId);
+        const bone = findBone(arm, boneId);
+        bone.name = uniqueName(arm, name, boneId);
+      });
+    },
+
+    // mode 'reparent': children move to the deleted bone's parent.
+    // mode 'recursive': the whole subtree is removed.
+    deleteBone(armId, boneId, { mode = 'reparent' } = {}) {
+      commit((s) => {
+        const arm = findArmature(s, armId);
+        const bone = findBone(arm, boneId);
+        if (mode === 'recursive') {
+          const doomed = new Set([boneId]);
+          let grew = true;
+          while (grew) {
+            grew = false;
+            for (const b of arm.bones) {
+              if (b.parent != null && doomed.has(b.parent) && !doomed.has(b.id)) {
+                doomed.add(b.id);
+                grew = true;
+              }
+            }
+          }
+          arm.bones = arm.bones.filter((b) => !doomed.has(b.id));
+        } else {
+          for (const b of arm.bones) if (b.parent === boneId) b.parent = bone.parent;
+          arm.bones = arm.bones.filter((b) => b.id !== boneId);
+        }
+      });
+      if (selection.boneIds.includes(boneId)) {
+        selection = { armatureId: armId, boneIds: [], activeBoneId: null };
+        emit();
+      }
+    },
+
+    duplicateBone(armId, boneId) {
+      return commit((s) => {
+        const arm = findArmature(s, armId);
+        const src = findBone(arm, boneId);
+        const id = newId(s, 'b');
+        const offset = [0.05, 0, 0];
+        arm.bones.push({
+          id,
+          name: uniqueName(arm, src.name),
+          parent: src.parent,
+          head: vadd3(src.head, offset),
+          tail: vadd3(src.tail, offset),
+          pose: [...(src.pose || [0, 0, 0])]
+        });
+        return id;
+      });
+    },
+
+    setBonePoints(armId, boneId, { head, tail }) {
+      commit((s) => {
+        const bone = findBone(findArmature(s, armId), boneId);
+        if (head) bone.head = [...head];
+        if (tail) bone.tail = [...tail];
+      });
+    },
+
+    moveBone(armId, boneId, delta) {
+      commit((s) => {
+        const bone = findBone(findArmature(s, armId), boneId);
+        bone.head = vadd3(bone.head, delta);
+        bone.tail = vadd3(bone.tail, delta);
+      });
+    },
+
+    // Rotates the bone around its head (edit mode). Euler degrees in armature space.
+    rotateBoneEdit(armId, boneId, eulerDeg) {
+      commit((s) => {
+        const bone = findBone(findArmature(s, armId), boneId);
+        bone.tail = rotateAround(bone.tail, bone.head, eulerDeg);
+      });
+    },
+
+    setBoneLength(armId, boneId, length) {
+      commit((s) => {
+        if (!(length >= MIN_BONE_LENGTH)) throw new ArmatureError('zeroLength', 'length too small');
+        const bone = findBone(findArmature(s, armId), boneId);
+        const dir = boneDirection(bone);
+        const d = dir.some((v) => v !== 0) ? dir : [0, 1, 0];
+        bone.tail = [bone.head[0] + d[0] * length, bone.head[1] + d[1] * length, bone.head[2] + d[2] * length];
+      });
+    },
+
+    setParent(armId, boneId, parentId) {
+      commit((s) => {
+        const arm = findArmature(s, armId);
+        const bone = findBone(arm, boneId);
+        if (parentId != null) {
+          findBone(arm, parentId);
+          if (isDescendant(arm, parentId, boneId)) {
+            throw new ArmatureError('cycle', 'a bone cannot be parented to its own descendant');
+          }
+        }
+        bone.parent = parentId ?? null;
+      });
+    },
+
+    // Creates the mirrored counterpart across X (or reuses an existing one by name).
+    mirrorBone(armId, boneId, axis = 'x') {
+      return commit((s) => {
+        const arm = findArmature(s, armId);
+        const src = findBone(arm, boneId);
+        const wanted = mirrorName(src.name);
+        if (arm.bones.some((b) => b.name === wanted)) {
+          throw new ArmatureError('exists', `mirror name already exists: ${wanted}`);
+        }
+        const mirroredParent = src.parent != null
+          ? arm.bones.find((b) => b.name === mirrorName(arm.bones.find((x) => x.id === src.parent).name))
+          : null;
+        const id = newId(s, 'b');
+        arm.bones.push({
+          id,
+          name: wanted,
+          parent: mirroredParent ? mirroredParent.id : null,
+          head: mirrorPoint(src.head, axis),
+          tail: mirrorPoint(src.tail, axis),
+          pose: [src.pose?.[0] ?? 0, -(src.pose?.[1] ?? 0), -(src.pose?.[2] ?? 0)]
+        });
+        return id;
+      });
+    },
+
+    // Pose mode: sets the bone's euler rotation (degrees).
+    setPose(armId, boneId, eulerDeg) {
+      commit((s) => {
+        const bone = findBone(findArmature(s, armId), boneId);
+        bone.pose = eulerDeg.map((v) => Number(v) || 0);
+      });
+    },
+
+    resetPose(armId) {
+      commit((s) => {
+        for (const b of findArmature(s, armId).bones) b.pose = [0, 0, 0];
+      });
+    },
+
+    // ---------- history ----------
+    undo() {
+      if (!past.length) return false;
+      future.push(state);
+      state = past.pop();
+      sanitizeSelection();
+      emit();
+      return true;
+    },
+
+    redo() {
+      if (!future.length) return false;
+      past.push(state);
+      state = future.pop();
+      sanitizeSelection();
+      emit();
+      return true;
+    }
+  };
+
+  return api;
+}
+
+function vadd3(a, b) {
+  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+}
+
+// Rotates point p around pivot by euler degrees (XYZ order), using the same math as the solver.
+function rotateAround(p, pivot, eulerDeg) {
+  const q = qFromEulerDegLocal(eulerDeg);
+  const v = [p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2]];
+  const r = qrotateLocal(q, v);
+  return [pivot[0] + r[0], pivot[1] + r[1], pivot[2] + r[2]];
+}
+

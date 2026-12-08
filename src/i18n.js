@@ -5,6 +5,7 @@ const STRINGS = {
     appName: 'RIGGING STUDIO',
     import: 'استيراد',
     sample: 'تجربة بنموذج جاهز',
+    sampleHuman: 'نموذج بشري بلا هيكل',
     resetCam: 'الكاميرا',
     remove: 'إزالة',
     panel: 'اللوحة',
@@ -49,6 +50,7 @@ const STRINGS = {
     appName: 'RIGGING STUDIO',
     import: 'Import',
     sample: 'Try a sample model',
+    sampleHuman: 'Human model (no rig)',
     resetCam: 'Camera',
     remove: 'Remove',
     panel: 'Panel',
@@ -121,3 +123,126 @@ export function applyI18n(root) {
     el.textContent = t(el.dataset.i18n);
   });
 }
+
+// ---------- armature engine strings (phase 2) ----------
+Object.assign(STRINGS.ar, {
+  tabArmature: 'الهيكل',
+  arm: {
+    mode: { object: 'عرض', edit: 'تحرير', pose: 'وضعية' },
+    add: 'إضافة عظمة',
+    cancelPlace: 'إلغاء الإضافة',
+    undo: 'تراجع',
+    redo: 'إعادة',
+    newArm: 'جديد',
+    delArm: 'حذف',
+    armName: 'اسم الهيكل',
+    empty: 'لا يوجد هيكل عظمي بعد. اضغط «إضافة عظمة» لبدء أول هيكل.',
+    hierarchy: 'التسلسل الهرمي',
+    noBones: 'لا توجد عظام بعد',
+    boneName: 'اسم العظمة',
+    boneLength: 'الطول',
+    parent: 'الأب',
+    noParent: 'بدون أب',
+    child: 'عظمة فرعية',
+    dup: 'نسخ',
+    mirror: 'مرآة (X)',
+    del: 'حذف',
+    delRec: 'حذف مع الفروع',
+    move: 'نقل (0.05)',
+    rotate: 'تدوير (15°)',
+    poseTitle: 'الوضعية (درجات)',
+    resetPose: 'إعادة الوضعية',
+    showLabels: 'أسماء العظام',
+    showAxes: 'المحاور',
+    info: { world: 'عالمي', local: 'محلي (بالنسبة للأب)' },
+    hint: {
+      object: 'اضغط «عرض» للتبديل إلى «تحرير» أو «وضعية»',
+      edit: 'اضغط على المجسم لتحديد بداية العظمة ثم نهايتها، أو اضغط على عظمة لتحديدها',
+      pose: 'اضغط على عظمة لتحديدها ثم حرّك المنزلقات لتغيير وضعيتها'
+    },
+    status: {
+      pickHead: 'اضغط على سطح المجسم لتحديد نقطة بداية العظمة',
+      pickTail: 'اضغط على سطح المجسم لتحديد نقطة النهاية',
+      noSurface: 'لم تُلمس سطح المجسم، حاول مرة أخرى',
+      tooShort: 'نقطة النهاية قريبة جداً من البداية',
+      placed: 'تمت إضافة العظمة'
+    },
+    err: {
+      zeroLength: 'العظمة قصيرة جداً',
+      cycle: 'لا يمكن جعل العظمة أباً لأحد أسلافها',
+      exists: 'الاسم موجود مسبقاً',
+      dupName: 'الاسم مستخدم',
+      generic: 'تعذرت العملية'
+    },
+    defaultBone: 'Bone',
+    defaultArm: 'Armature',
+    armCreated: 'تم إنشاء هيكل جديد',
+    armDeleted: 'تم حذف الهيكل',
+    confirmDeleteArm: 'حذف هذا الهيكل وكل عظامه؟',
+    mirrored: 'تم إنشاء العظمة المقابلة',
+    boneDeleted: 'تم حذف العظمة',
+    confirmDeleteRec: 'حذف هذه العظمة وكل فروعها؟',
+    poseReset: 'أُعيدت الوضعية إلى الوضع الأصلي'
+  }
+});
+
+Object.assign(STRINGS.en, {
+  tabArmature: 'Armature',
+  arm: {
+    mode: { object: 'View', edit: 'Edit', pose: 'Pose' },
+    add: 'Add bone',
+    cancelPlace: 'Cancel',
+    undo: 'Undo',
+    redo: 'Redo',
+    newArm: 'New',
+    delArm: 'Delete',
+    armName: 'Armature name',
+    empty: 'No armature yet. Tap “Add bone” to start the first one.',
+    hierarchy: 'Hierarchy',
+    noBones: 'No bones yet',
+    boneName: 'Bone name',
+    boneLength: 'Length',
+    parent: 'Parent',
+    noParent: 'No parent',
+    child: 'Child bone',
+    dup: 'Duplicate',
+    mirror: 'Mirror (X)',
+    del: 'Delete',
+    delRec: 'Delete with children',
+    move: 'Move (0.05)',
+    rotate: 'Rotate (15°)',
+    poseTitle: 'Pose (degrees)',
+    resetPose: 'Reset pose',
+    showLabels: 'Bone names',
+    showAxes: 'Axes',
+    info: { world: 'World', local: 'Local (to parent)' },
+    hint: {
+      object: 'Tap “View” to switch to “Edit” or “Pose”',
+      edit: 'Tap the model to set a bone’s start then end, or tap a bone to select it',
+      pose: 'Tap a bone to select it, then move the sliders to pose it'
+    },
+    status: {
+      pickHead: 'Tap the model surface to set the bone start',
+      pickTail: 'Tap the model surface to set the bone end',
+      noSurface: 'Missed the model, try again on its surface',
+      tooShort: 'End point is too close to the start',
+      placed: 'Bone added'
+    },
+    err: {
+      zeroLength: 'Bone is too short',
+      cycle: 'A bone cannot be a parent of its own ancestor',
+      exists: 'Name already exists',
+      dupName: 'Name already in use',
+      generic: 'Operation failed'
+    },
+    defaultBone: 'Bone',
+    defaultArm: 'Armature',
+    armCreated: 'New armature created',
+    armDeleted: 'Armature deleted',
+    confirmDeleteArm: 'Delete this armature and all its bones?',
+    mirrored: 'Mirrored bone created',
+    boneDeleted: 'Bone deleted',
+    confirmDeleteRec: 'Delete this bone and all its children?',
+    poseReset: 'Pose reset to rest position'
+  }
+});

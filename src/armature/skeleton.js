@@ -1,0 +1,116 @@
+// Skeleton solver: converts stored bone data into world/local/posed transforms.
+//
+// Stored data (per bone, in armature space):
+//   head, tail : rest positions (world = armature space)
+//   parent     : id of parent bone or null
+//   pose       : [rx, ry, rz] euler degrees, relative to the bone's rest frame
+//
+// Rest frame of a bone: origin at head, +Y axis along head->tail, length = |tail-head|.
+// Local (rest) transform of a child = inverse(parent rest frame) * child rest frame.
+
+import {
+  vsub, vlen, vnorm, qFromTo, qFromEulerDeg, compose, identity,
+  mmul, rigidInverse, transformPoint, translationOf
+} from './math.js';
+
+export const MIN_BONE_LENGTH = 1e-4;
+
+export function boneLength(bone) {
+  return vlen(vsub(bone.tail, bone.head));
+}
+
+export function boneDirection(bone) {
+  return vnorm(vsub(bone.tail, bone.head));
+}
+
+export function restFrame(bone) {
+  const dir = boneDirection(bone);
+  const q = qFromTo([0, 1, 0], dir.some((v) => v !== 0) ? dir : [0, 1, 0]);
+  return compose(q, bone.head);
+}
+
+// Parents before children. Bones unreachable from a root (cycle) are rejected.
+export function topologicalOrder(armature) {
+  const children = new Map();
+  for (const b of armature.bones) {
+    const key = b.parent ?? null;
+    if (!children.has(key)) children.set(key, []);
+    children.get(key).push(b);
+  }
+  const order = [];
+  const queue = [...(children.get(null) || [])];
+  while (queue.length) {
+    const b = queue.shift();
+    order.push(b);
+    for (const c of children.get(b.id) || []) queue.push(c);
+  }
+  if (order.length !== armature.bones.length) {
+    throw new Error('armature has a cycle or a missing parent');
+  }
+  return order;
+}
+
+// Returns Map<boneId, { world, local, posed }> where each entry has:
+//   world:  { head, tail }   rest positions in armature space
+//   local:  { head, tail }   rest positions in the parent's rest frame (root: same as world)
+//   posed:  { head, tail }   positions after applying each bone's pose
+//   matrix: posed bone frame (origin at head, +Y along the bone)
+export function solveArmature(armature) {
+  const byId = new Map(armature.bones.map((b) => [b.id, b]));
+  const order = topologicalOrder(armature);
+
+  const restWorld = new Map();   // id -> matrix
+  const restLocal = new Map();   // id -> matrix (relative to parent rest frame)
+  const posedWorld = new Map();  // id -> matrix (after pose)
+  const result = new Map();
+
+  for (const bone of order) {
+    const rw = restFrame(bone);
+    restWorld.set(bone.id, rw);
+
+    const parent = bone.parent != null ? byId.get(bone.parent) : null;
+    const local = parent ? mmul(rigidInverse(restWorld.get(parent.id)), rw) : rw;
+    restLocal.set(bone.id, local);
+
+    const rotation = compose(qFromEulerDeg(bone.pose || [0, 0, 0]), [0, 0, 0]);
+    const parentPosed = parent ? posedWorld.get(parent.id) : identity();
+    const pw = mmul(parentPosed, mmul(local, rotation));
+    posedWorld.set(bone.id, pw);
+
+    const L = boneLength(bone);
+    const restTail = transformPoint(rw, [0, L, 0]);
+    const localHead = translationOf(local);
+    const localTail = transformPoint(local, [0, L, 0]);
+
+    result.set(bone.id, {
+      world: { head: [...bone.head], tail: [...bone.tail] },
+      local: { head: localHead, tail: localTail },
+      restTail,
+      posed: {
+        head: translationOf(pw),
+        tail: transformPoint(pw, [0, L, 0])
+      },
+      matrix: pw
+    });
+  }
+  return result;
+}
+
+// Convenience: world->local conversion for a single bone relative to its parent's rest frame.
+export function worldToLocal(armature, boneId, point) {
+  const bone = armature.bones.find((b) => b.id === boneId);
+  if (!bone) throw new Error('unknown bone');
+  if (bone.parent == null) return [...point];
+  const parent = armature.bones.find((b) => b.id === bone.parent);
+  return transformPoint(rigidInverse(restFrame(parent)), point);
+}
+
+export function localToWorld(armature, boneId, point) {
+  const bone = armature.bones.find((b) => b.id === boneId);
+  if (!bone) throw new Error('unknown bone');
+  if (bone.parent == null) return [...point];
+  const parent = armature.bones.find((b) => b.id === bone.parent);
+  return transformPoint(restFrame(parent), point);
+}
+
+export { vsub, vnorm };

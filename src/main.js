@@ -7,6 +7,7 @@ import { computeStats } from './stats.js';
 import { createProjectStore } from './project.js';
 import { baseName, formatBytes } from './fileTypes.js';
 import { getRigSystems } from './rig/registry.js';
+import { createArmatureStore } from './armature/store.js';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -22,6 +23,7 @@ const els = {
   panel: $('panel'),
   infoTab: $('infoTab'),
   projectsTab: $('projectsTab'),
+  armatureTab: $('armatureTab'),
   fileLine: $('fileLine'),
   statsGrid: $('statsGrid'),
   importErrors: $('importErrors'),
@@ -30,6 +32,35 @@ const els = {
 };
 
 const store = createProjectStore();
+const armStore = createArmatureStore();
+let armUI = null;          // mounted when the 3D engine loads
+let armLoading = false;    // suppress autosave while loading a project's armature
+let armSaveTimer = null;
+
+// Autosave the armature into the current project (debounced, bound to the project at change time).
+function scheduleArmSave() {
+  if (armLoading || !current) return;
+  const projectId = current.id;
+  const snapshot = armStore.getState();
+  clearTimeout(armSaveTimer);
+  armSaveTimer = setTimeout(async () => {
+    try {
+      await store.update(projectId, { armatures: snapshot });
+    } catch (err) {
+      console.error('armature save failed', err);
+    }
+  }, 400);
+}
+
+function loadArmature(state) {
+  armLoading = true;
+  try {
+    armStore.load(state || null);
+  } finally {
+    armLoading = false;
+  }
+  armUI?.render();
+}
 
 let viewport = null;          // created once the 3D engine loads
 let viewportError = null;
@@ -62,6 +93,16 @@ async function ensureEngine() {
     engineModule ||= await import('./viewport.js');
     importerModule ||= await import('./importer.js');
     viewport = engineModule.createViewport(els.viewport, { onCameraChange: scheduleCameraSave });
+    try {
+      const ui = await import('./armature/ui.js');
+      armUI = ui.mountArmatureUI({ viewport, store: armStore, container: els.viewport, t, toast });
+      // Only reveal armature controls once they are wired to the live engine.
+      document.getElementById('armBar').hidden = false;
+      document.querySelector('.tab[data-tab="armature"]').hidden = false;
+    } catch (err) {
+      // The armature tools are optional: the viewer keeps working without them.
+      console.error('armature UI failed to load', err);
+    }
     return viewport;
   } catch (err) {
     viewportError = err;
@@ -189,6 +230,7 @@ async function importFile(file) {
     viewport.setModel(object);
     liveStats = stats;
     current = meta;
+    loadArmature(null);
     setEmpty(false);
     els.importErrors.hidden = true;
     renderStats();
@@ -216,6 +258,7 @@ async function openProject(id) {
     if (meta.cameraState) viewport.setCameraState(meta.cameraState);
     liveStats = stats;
     current = meta;
+    loadArmature(meta.armatures || null);
     store.setLastProjectId(id);
     setEmpty(false);
     els.importErrors.hidden = true;
@@ -231,6 +274,7 @@ async function openProject(id) {
 function closeCurrent() {
   viewport?.clearModel();
   current = null;
+  loadArmature(null);
   liveStats = null;
   store.setLastProjectId(null);
   setEmpty(true);
@@ -259,7 +303,9 @@ function showPanel(tab) {
   els.panel.hidden = false;
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   els.infoTab.hidden = tab !== 'info';
+  els.armatureTab.hidden = tab !== 'armature';
   els.projectsTab.hidden = tab !== 'projects';
+  if (tab === 'armature') armUI?.render();
   if (tab === 'info') {
     renderStats();
     startInfoRefresh();
@@ -290,16 +336,20 @@ els.resetCam.addEventListener('click', () => {
 
 els.removeBtn.addEventListener('click', removeModel);
 
-els.sampleBtn.addEventListener('click', async () => {
+async function loadSample(name) {
   try {
-    const res = await fetch('./assets/test_mannequin.glb');
+    const res = await fetch(`./assets/${name}`);
     if (!res.ok) throw new Error('sample missing');
     const blob = await res.blob();
-    await importFile(new File([blob], 'test_mannequin.glb', { type: 'model/gltf-binary' }));
+    await importFile(new File([blob], name, { type: 'model/gltf-binary' }));
   } catch (err) {
     console.error(err);
     toast(t('unknownError'), { error: true, ms: 5000 });
   }
+}
+
+document.querySelectorAll('[data-sample]').forEach((btn) => {
+  btn.addEventListener('click', () => loadSample(btn.dataset.sample));
 });
 
 els.panelBtn.addEventListener('click', () => {
@@ -335,6 +385,9 @@ async function boot() {
   els.langBtn.textContent = getLang() === 'ar' ? 'EN' : 'AR';
   setEmpty(true);
   renderStats();
+
+  // Armature edits are saved to the current project automatically.
+  armStore.subscribe(() => scheduleArmSave());
 
   // Expose rig-system slots for later phases (none registered yet).
   window.rigstudio = { store, getRigSystems };

@@ -37,11 +37,24 @@
 
   <main class="stage">
     <div id="viewport" class="viewport"></div>
+
     <div id="emptyState" class="empty">
       <h2 data-i18n="emptyTitle">لا يوجد نموذج مفتوح</h2>
       <p data-i18n="emptyBody">اضغط «استيراد» واختر ملف GLB أو glTF أو OBJ من هاتفك.</p>
-      <button class="btn primary sample-btn" id="sampleBtn" data-i18n="sample">تجربة بنموذج جاهز</button>
+      <button class="btn primary sample-btn" id="sampleBtn" data-sample="test_mannequin.glb" data-i18n="sample">تجربة بنموذج جاهز</button>
+      <button class="btn sample-btn" id="sampleHumanBtn" data-sample="test_human.glb" data-i18n="sampleHuman">نموذج بشري بلا هيكل</button>
     </div>
+
+    <div id="armBar" class="armbar" hidden>
+      <div class="armbar-row">
+        <button class="btn" id="armModeBtn" data-i18n="arm.mode.object">عرض</button>
+        <button class="btn primary" id="armAddBtn" data-i18n="arm.add">إضافة عظمة</button>
+        <button class="btn" id="armUndoBtn" data-i18n="arm.undo" disabled>تراجع</button>
+        <button class="btn" id="armRedoBtn" data-i18n="arm.redo" disabled>إعادة</button>
+      </div>
+      <div id="armStatus" class="arm-status" hidden></div>
+    </div>
+
     <div id="toast" class="toast" hidden></div>
   </main>
 
@@ -49,6 +62,7 @@
     <div class="sheet-head">
       <nav class="tabs">
         <button class="tab active" data-tab="info" data-i18n="tabInfo">المعلومات</button>
+        <button class="tab" data-tab="armature" data-i18n="tabArmature" hidden>الهيكل</button>
         <button class="tab" data-tab="projects" data-i18n="tabProjects">المشاريع</button>
       </nav>
       <button class="icon-btn" id="closePanelBtn" aria-label="close">✕</button>
@@ -58,6 +72,73 @@
       <div class="file-line" id="fileLine" data-i18n="noFile">لا يوجد ملف مفتوح</div>
       <div class="grid" id="statsGrid"></div>
       <div class="errors" id="importErrors" hidden></div>
+    </div>
+
+    <div id="armatureTab" class="tab-body" hidden>
+      <div class="arm-row">
+        <select id="armSelect" class="input"></select>
+        <button class="btn" id="armNewBtn" data-i18n="arm.newArm">جديد</button>
+        <button class="btn danger" id="armDelBtn" data-i18n="arm.delArm">حذف</button>
+      </div>
+      <label class="field">
+        <span data-i18n="arm.armName">اسم الهيكل</span>
+        <input id="armNameInput" class="input" type="text">
+      </label>
+      <div id="armEmpty" class="empty-list" data-i18n="arm.empty">لا يوجد هيكل عظمي بعد. اضغط «إضافة عظمة» لبدء أول هيكل.</div>
+
+      <div class="section-title" data-i18n="arm.hierarchy">التسلسل الهرمي</div>
+      <div id="boneTree" class="tree"></div>
+
+      <div id="boneSection" class="section" hidden>
+        <label class="field">
+          <span data-i18n="arm.boneName">اسم العظمة</span>
+          <input id="boneNameInput" class="input" type="text">
+        </label>
+        <label class="field">
+          <span data-i18n="arm.boneLength">الطول</span>
+          <input id="boneLengthInput" class="input" type="number" step="0.01" min="0.001">
+        </label>
+        <label class="field">
+          <span data-i18n="arm.parent">الأب</span>
+          <select id="boneParentSel" class="input"></select>
+        </label>
+        <div class="arm-row wrap">
+          <button class="btn" id="boneChildBtn" data-i18n="arm.child">عظمة فرعية</button>
+          <button class="btn" id="boneDupBtn" data-i18n="arm.dup">نسخ</button>
+          <button class="btn" id="boneMirrorBtn" data-i18n="arm.mirror">مرآة (X)</button>
+          <button class="btn danger" id="boneDelBtn" data-i18n="arm.del">حذف</button>
+          <button class="btn danger" id="boneDelRecBtn" data-i18n="arm.delRec">حذف مع الفروع</button>
+        </div>
+        <pre id="boneInfo" class="info"></pre>
+      </div>
+
+      <div id="editSection" class="section" hidden>
+        <div class="section-title" data-i18n="arm.move">نقل (0.05)</div>
+        <div class="pad">
+          <button class="btn" data-move="x+">X +</button><button class="btn" data-move="x-">X −</button>
+          <button class="btn" data-move="y+">Y +</button><button class="btn" data-move="y-">Y −</button>
+          <button class="btn" data-move="z+">Z +</button><button class="btn" data-move="z-">Z −</button>
+        </div>
+        <div class="section-title" data-i18n="arm.rotate">تدوير (15°)</div>
+        <div class="pad">
+          <button class="btn" data-rot="x+">X +</button><button class="btn" data-rot="x-">X −</button>
+          <button class="btn" data-rot="y+">Y +</button><button class="btn" data-rot="y-">Y −</button>
+          <button class="btn" data-rot="z+">Z +</button><button class="btn" data-rot="z-">Z −</button>
+        </div>
+      </div>
+
+      <div id="poseSection" class="section" hidden>
+        <div class="section-title" data-i18n="arm.poseTitle">الوضعية (درجات)</div>
+        <label class="field"><span>X</span><input id="poseX" class="input" type="range" min="-180" max="180" step="1" value="0"></label>
+        <label class="field"><span>Y</span><input id="poseY" class="input" type="range" min="-180" max="180" step="1" value="0"></label>
+        <label class="field"><span>Z</span><input id="poseZ" class="input" type="range" min="-180" max="180" step="1" value="0"></label>
+        <button class="btn" id="resetPoseBtn" data-i18n="arm.resetPose">إعادة الوضعية</button>
+      </div>
+
+      <div class="section">
+        <label class="check"><input type="checkbox" id="showLabels" checked> <span data-i18n="arm.showLabels">أسماء العظام</span></label>
+        <label class="check"><input type="checkbox" id="showAxes" checked> <span data-i18n="arm.showAxes">المحاور</span></label>
+      </div>
     </div>
 
     <div id="projectsTab" class="tab-body" hidden>

@@ -69,9 +69,12 @@ export function createViewport(container, { onCameraChange } = {}) {
   ro.observe(container);
   resize();
 
+  const frameListeners = new Set();
+
   function tick() {
     controls.update();
     renderer.render(scene, camera);
+    for (const fn of frameListeners) fn(camera, renderer);
     frames += 1;
     const now = performance.now();
     if (now - lastFpsTime >= 1000) {
@@ -186,8 +189,15 @@ export function createViewport(container, { onCameraChange } = {}) {
       return fps;
     },
 
+    // Called after each rendered frame with (camera, renderer). Returns an unsubscribe function.
+    onFrame(fn) {
+      frameListeners.add(fn);
+      return () => frameListeners.delete(fn);
+    },
+
     dispose() {
       renderer.setAnimationLoop(null);
+      frameListeners.clear();
       ro.disconnect();
       controls.dispose();
       this.clearModel();

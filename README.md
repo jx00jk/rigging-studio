@@ -59,6 +59,40 @@ A `.nojekyll` file tells GitHub Pages to serve the files as-is.
 4 materials, 3 bones). Tap **Try a sample model** on the empty screen, or
 import it from your phone's files.
 
+## Phase 2: Armature engine
+
+Implemented (data, math, UI, persistence):
+
+| Feature | Where |
+|---|---|
+| Armatures (create, rename, delete, switch; several per project) | `store.js` |
+| Bones: add by tapping start and end on the model surface | `ui.js` (placement) |
+| Child bones along the parent's direction | `store.addChildBone` |
+| Rename, delete (reparent children, or delete with children), duplicate | `store.js` |
+| Parent/child relations, with cycle protection | `store.setParent` |
+| Move (nudge 0.05), rotate (15° steps), set length, edit numerically | `ui.js` + `store.js` |
+| Mirror across X with .L/.R naming | `store.mirrorBone` |
+| Pose mode: rotate bones with sliders; children follow parents | `skeleton.js` |
+| Hierarchy list, bone names, axes, world and local coordinates | `ui.js`, `view.js` |
+| Tap to select (drag still rotates the camera) | `ui.js` tap detection |
+| Undo / redo for every bone operation (mode and selection excluded) | `store.js` |
+| Saved per project (IndexedDB) and restored on reopen | `main.js` |
+
+Not in phase 2 (on purpose): skinning, weight painting, IK/FK, constraints, controllers, shape keys, drivers, animation, auto-rigging, export.
+
+Limits to know about:
+- Bones are stored in scene coordinates. A model reloaded from the same file lines up again, because it is centered the same way.
+- Roll (twist of a bone around its own axis) is not editable yet; it is always 0.
+- Pose changes move bones only. The mesh does not deform until skinning (phase 3).
+
+Test human: `assets/test_human.glb` has no skeleton. Use **نموذج بشري بلا هيكل** to build one by hand.
+
+## Tests
+
+```bash
+npm test   # unit.test.mjs (11) + armature.test.mjs (35)
+```
+
 ## Layout
 
 ```
@@ -75,12 +109,18 @@ src/
   project.js            IndexedDB project storage
   i18n.js               Arabic / English strings
   rig/registry.js       extension point for future rigging systems
+  armature/math.js      vectors, quaternions, matrices (no three.js)
+  armature/skeleton.js rest/local/pose solver (no three.js)
+  armature/store.js     bone data, operations, undo/redo
+  armature/view.js      bone drawing, picking, labels (three.js)
+  armature/ui.js        controls, tap handling, wiring
 tests/
   unit.test.mjs         unit tests (node --test)
+  armature.test.mjs     armature engine tests
   fixtures/             triangle.glb, cube.obj, external.gltf
 icons/                  PWA icons
 vendor/three/           three.js r160, copied by the Vendor Three.js workflow
-assets/                 sample model (test_mannequin.glb)
+assets/                 sample models (test_mannequin.glb, test_human.glb)
 .github/workflows/      Vendor Three.js workflow
 ```
 

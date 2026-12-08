@@ -4,7 +4,7 @@
 // files and the sample model included) so the app works offline after first use.
 // Bump CACHE_VERSION whenever app files change so phones pick up the update.
 
-const CACHE_VERSION = 'rigging-studio-v2';
+const CACHE_VERSION = 'rigging-studio-v3';
 
 const SHELL = [
   './',
@@ -19,6 +19,13 @@ const SHELL = [
   './src/viewport.js',
   './src/importer.js',
   './src/rig/registry.js',
+  './src/armature/math.js',
+  './src/armature/skeleton.js',
+  './src/armature/store.js',
+  './src/armature/view.js',
+  './src/armature/ui.js',
+  './assets/test_mannequin.glb',
+  './assets/test_human.glb',
   './icons/icon-192.png',
   './icons/icon-512.png'
 ];
