@@ -186,6 +186,11 @@ export function createArmatureView(viewport, container) {
       if (lastState && lastOptions) sync(lastState, lastOptions);
     },
 
+    // Keeps the latest document state so refresh() can redraw it (called by the UI).
+    remember(state) {
+      lastState = state;
+    },
+
     // Returns the bone id under a pointer (canvas-relative NDC), preferring bone shapes.
     // Returns { boneId, armatureId } or null. Only bone bodies are pickable, not joints.
     pickBone(ndc, camera) {

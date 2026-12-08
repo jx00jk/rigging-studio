@@ -59,7 +59,13 @@ function loadArmature(state) {
   } finally {
     armLoading = false;
   }
-  armUI?.render();
+  try {
+    armUI?.render();
+  } catch (err) {
+    // Armature UI problems must never hide the imported model.
+    console.error('armature render failed', err);
+    toast(`Armature: ${err.message}`, { error: true, ms: 8000 });
+  }
 }
 
 let viewport = null;          // created once the 3D engine loads

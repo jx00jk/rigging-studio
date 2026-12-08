@@ -23,7 +23,7 @@ const STRINGS = {
     delete: 'حذف',
     confirmDelete: 'حذف هذا المشروع نهائياً من هذا الجهاز؟',
     deleted: 'تم حذف المشروع',
-    engineFailed: 'تعذر تحميل محرك ثلاثي الأبعاد (Three.js). شغّل workflow «Vendor Three.js» في GitHub مرة واحدة، ثم أعد تحميل الصفحة.',
+    engineFailed: 'تعذر تحميل محرك ثلاثي الأبعاد (Three.js). أعد تحميل الصفحة، وإن تكرر الخطأ فأرسل نص الرسالة كما تظهر.',
     webglFailed: 'هذا المتصفح لا يدعم WebGL.',
     unknownError: 'حدث خطأ غير متوقع أثناء الاستيراد.',
     statsLabels: {
@@ -68,7 +68,7 @@ const STRINGS = {
     delete: 'Delete',
     confirmDelete: 'Permanently delete this project from this device?',
     deleted: 'Project deleted',
-    engineFailed: 'Could not load the 3D engine (Three.js). Run the “Vendor Three.js” workflow on GitHub once, then reload the page.',
+    engineFailed: 'Could not load the 3D engine (Three.js). Reload the page; if it keeps happening, send the message text as shown.',
     webglFailed: 'This browser does not support WebGL.',
     unknownError: 'An unexpected error occurred while importing.',
     statsLabels: {
