@@ -1,0 +1,259 @@
+// Direct manipulation of bones with one finger.
+//
+// The active armature's selected bone shows two handles (head and tail). On touch:
+//   - drag a handle        -> moves that endpoint (changes the bone's shape/direction)
+//   - drag the bone body   -> edit mode: moves the whole bone; pose mode: rotates it
+// Anything not touching a bone or handle is left to the camera (OrbitControls).
+// Hit tests use screen-space distance, so thin bones and small handles are still
+// easy to hit with a finger. Each drag is one undo step (store gesture key).
+
+import * as THREE from 'three';
+import { vsub, vadd, vscale, vlen } from './math.js';
+
+const HANDLE_PX = 26;   // hit radius around a handle, in CSS pixels
+const BODY_PX = 22;     // hit distance from the bone's centre line
+const HANDLE_RADIUS_PX = 9;   // drawn handle radius on screen
+const POSE_DEG_PER_PX = 0.5;  // pose-mode rotation speed
+
+export function createDirectManipulation({ viewport, store, container, shouldHandle = () => true, onSelect }) {
+  const camera = viewport.camera;
+  const scene = viewport.scene;
+  const handleGroup = new THREE.Group();
+  handleGroup.name = 'BoneHandles';
+  scene.add(handleGroup);
+
+  const handleMat = {
+    head: new THREE.MeshBasicMaterial({ color: 0x3fb8a8, depthTest: false, transparent: true, opacity: 0.95 }),
+    tail: new THREE.MeshBasicMaterial({ color: 0xf2c14e, depthTest: false, transparent: true, opacity: 0.95 })
+  };
+  const handleGeo = new THREE.SphereGeometry(1, 14, 10);
+  const headMesh = new THREE.Mesh(handleGeo, handleMat.head);
+  const tailMesh = new THREE.Mesh(handleGeo, handleMat.tail);
+  for (const m of [headMesh, tailMesh]) {
+    m.renderOrder = 30;
+    m.visible = false;
+    handleGroup.add(m);
+  }
+
+  let drag = null;       // active gesture
+  let pointers = 0;      // active pointer count (pinch cancels a drag)
+  let gestureSeq = 0;
+
+  // The bone we show handles for: the selected bone of the active armature, edit mode only.
+  function handleTarget() {
+    if (store.getMode() !== 'edit') return null;
+    const sel = store.getSelection();
+    if (!sel.armatureId || !sel.activeBoneId) return null;
+    const arm = store.getState().armatures.find((a) => a.id === sel.armatureId);
+    const bone = arm?.bones.find((b) => b.id === sel.activeBoneId);
+    return bone ? { arm, bone } : null;
+  }
+
+  // Screen-space size of one pixel at a world point (perspective camera).
+  function worldPerPixel(point) {
+    const rect = container.getBoundingClientRect();
+    const dist = camera.position.distanceTo(new THREE.Vector3(...point));
+    const h = 2 * dist * Math.tan((camera.fov * Math.PI) / 360);
+    return h / Math.max(rect.height, 1);
+  }
+
+  function placeHandles() {
+    const target = handleTarget();
+    if (!target) {
+      headMesh.visible = tailMesh.visible = false;
+      return;
+    }
+    const { bone } = target;
+    for (const [mesh, p] of [[headMesh, bone.head], [tailMesh, bone.tail]]) {
+      mesh.visible = true;
+      mesh.position.set(p[0], p[1], p[2]);
+      mesh.scale.setScalar(HANDLE_RADIUS_PX * worldPerPixel(p));
+    }
+  }
+
+  // Keep handles a constant size on screen as the camera moves.
+  const unsubFrame = viewport.onFrame(() => {
+    if (headMesh.visible) {
+      const target = handleTarget();
+      if (target) {
+        const { bone } = target;
+        headMesh.scale.setScalar(HANDLE_RADIUS_PX * worldPerPixel(bone.head));
+        tailMesh.scale.setScalar(HANDLE_RADIUS_PX * worldPerPixel(bone.tail));
+      }
+    }
+  });
+  const unsubStore = store.subscribe(() => placeHandles());
+  placeHandles();
+
+  // ---------- screen-space picking ----------
+
+  function toScreen(p) {
+    const rect = container.getBoundingClientRect();
+    const v = new THREE.Vector3(p[0], p[1], p[2]).project(camera);
+    return { x: (v.x * 0.5 + 0.5) * rect.width + rect.left, y: (-v.y * 0.5 + 0.5) * rect.height + rect.top, z: v.z };
+  }
+
+  function distToSegment(px, py, a, b) {
+    const abx = b.x - a.x, aby = b.y - a.y;
+    const len2 = abx * abx + aby * aby || 1e-9;
+    const t = Math.max(0, Math.min(1, ((px - a.x) * abx + (py - a.y) * aby) / len2));
+    return Math.hypot(px - (a.x + abx * t), py - (a.y + aby * t));
+  }
+
+  // Returns { kind: 'handle', end: 'head'|'tail', armId, boneId } | { kind: 'body', ... } | null
+  function hitTest(clientX, clientY) {
+    const target = handleTarget();
+    if (target) {
+      const { arm, bone } = target;
+      for (const end of ['head', 'tail']) {
+        const s = toScreen(bone[end]);
+        if (Math.hypot(clientX - s.x, clientY - s.y) <= HANDLE_PX) {
+          return { kind: 'handle', end, armId: arm.id, boneId: bone.id };
+        }
+      }
+    }
+    // Bones of the active armature (body hit, nearest first).
+    const sel = store.getSelection();
+    const arm = store.getState().armatures.find((a) => a.id === sel.armatureId);
+    if (!arm) return null;
+    let best = null;
+    for (const bone of arm.bones) {
+      const a = toScreen(bone.head), b = toScreen(bone.tail);
+      const d = distToSegment(clientX, clientY, a, b);
+      if (d <= BODY_PX && (!best || d < best.d)) best = { d, bone };
+    }
+    return best ? { kind: 'body', armId: arm.id, boneId: best.bone.id } : null;
+  }
+
+  // ---------- gestures ----------
+
+  function ndcOf(clientX, clientY) {
+    const r = container.getBoundingClientRect();
+    return new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  }
+
+  // Point where the pointer's ray meets the plane through `origin` facing the camera.
+  function planePoint(clientX, clientY, origin) {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndcOf(clientX, clientY), camera);
+    const normal = new THREE.Vector3();
+    camera.getWorldDirection(normal);
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, new THREE.Vector3(...origin));
+    const out = new THREE.Vector3();
+    return ray.ray.intersectPlane(plane, out) ? [out.x, out.y, out.z] : null;
+  }
+
+  function startDrag(hit, e) {
+    const mode = store.getMode();
+    // Object mode: never intercept, so the camera and tap-to-select keep working.
+    if (mode === 'object') return false;
+    if (hit.kind === 'handle' && mode !== 'edit') return false;
+
+    const sel = store.getSelection();
+    if (sel.activeBoneId !== hit.boneId || sel.armatureId !== hit.armId) {
+      store.selectBone(hit.armId, hit.boneId);
+    }
+    const arm = store.getState().armatures.find((a) => a.id === hit.armId);
+    const bone = arm.bones.find((b) => b.id === hit.boneId);
+
+    if (hit.kind === 'handle') {
+      const origin = bone[hit.end];
+      drag = { kind: 'endpoint', end: hit.end, armId: hit.armId, boneId: hit.boneId, origin, last: origin, gesture: `drag-${++gestureSeq}` };
+    } else if (mode === 'edit') {
+      const mid = vscale(vadd(bone.head, bone.tail), 0.5);
+      const start = planePoint(e.clientX, e.clientY, mid);
+      if (!start) return false;
+      drag = { kind: 'move', armId: hit.armId, boneId: hit.boneId, origin: start, last: start, gesture: `drag-${++gestureSeq}` };
+    } else if (mode === 'pose') {
+      drag = { kind: 'rotate', armId: hit.armId, boneId: hit.boneId, lastX: e.clientX, lastY: e.clientY, gesture: `drag-${++gestureSeq}` };
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  function updateDrag(e) {
+    if (!drag) return;
+    try {
+      if (drag.kind === 'endpoint') {
+        const p = planePoint(e.clientX, e.clientY, drag.origin);
+        if (!p) return;
+        store.setBonePoints(drag.armId, drag.boneId, { [drag.end]: p }, drag.gesture);
+      } else if (drag.kind === 'move') {
+        const p = planePoint(e.clientX, e.clientY, drag.origin);
+        if (!p) return;
+        const delta = vsub(p, drag.last);
+        drag.last = p;
+        if (vlen(delta) > 0) store.moveBone(drag.armId, drag.boneId, delta, drag.gesture);
+      } else if (drag.kind === 'rotate') {
+        const dx = e.clientX - drag.lastX;
+        const dy = e.clientY - drag.lastY;
+        drag.lastX = e.clientX;
+        drag.lastY = e.clientY;
+        const bone = store.getState().armatures.find((a) => a.id === drag.armId).bones.find((b) => b.id === drag.boneId);
+        const cur = bone.pose || [0, 0, 0];
+        // horizontal drag turns around the world up axis (Y), vertical drag tilts (X)
+        const next = [cur[0] - dy * POSE_DEG_PER_PX, cur[1] + dx * POSE_DEG_PER_PX, cur[2]];
+        store.setPose(drag.armId, drag.boneId, next, drag.gesture);
+      }
+    } catch (err) {
+      // An invalid move (e.g. zero length) is ignored; the bone keeps its last valid shape.
+    }
+  }
+
+  function endDrag() {
+    if (!drag) return;
+    drag = null;
+    store.endGesture();
+    viewport.controls.enabled = true;
+  }
+
+  // Capture phase: runs before OrbitControls sees the pointer, so a bone drag never rotates the camera.
+  function onDown(e) {
+    pointers++;
+    if (pointers > 1) {
+      // second finger: hand the gesture to the camera (pinch/pan)
+      if (drag) endDrag();
+      return;
+    }
+    if (!shouldHandle() || e.button > 0) return;
+    const hit = hitTest(e.clientX, e.clientY);
+    if (!hit) return;
+    if (!startDrag(hit, e)) return;
+    viewport.controls.enabled = false;
+    e.stopPropagation();
+  }
+
+  function onMove(e) {
+    if (!drag) return;
+    updateDrag(e);
+  }
+
+  function onUp() {
+    pointers = Math.max(0, pointers - 1);
+    endDrag();
+  }
+
+  container.addEventListener('pointerdown', onDown, { capture: true });
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+
+  return {
+    dispose() {
+      container.removeEventListener('pointerdown', onDown, { capture: true });
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      unsubFrame();
+      unsubStore();
+      endDrag();
+      scene.remove(handleGroup);
+      handleGeo.dispose();
+      handleMat.head.dispose();
+      handleMat.tail.dispose();
+    },
+    // exposed for tests
+    _hitTest: hitTest
+  };
+}

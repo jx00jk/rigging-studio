@@ -36,6 +36,9 @@ const armStore = createArmatureStore();
 let armUI = null;          // mounted when the 3D engine loads
 let armLoading = false;    // suppress autosave while loading a project's armature
 let armSaveTimer = null;
+let skinRuntime = null;   // binding + weights (loaded with the 3D engine)
+let skinUI = null;
+const skinFlags = { painting: false, weightView: false };
 
 // Autosave the armature into the current project (debounced, bound to the project at change time).
 function scheduleArmSave() {
@@ -45,7 +48,9 @@ function scheduleArmSave() {
   clearTimeout(armSaveTimer);
   armSaveTimer = setTimeout(async () => {
     try {
-      await store.update(projectId, { armatures: snapshot });
+      // serialized here, not per change, so long paint strokes stay cheap
+      const skin = skinRuntime && skinRuntime.has() ? skinRuntime.serialize() : null;
+      await store.update(projectId, { armatures: snapshot, skin });
     } catch (err) {
       console.error('armature save failed', err);
     }
@@ -101,7 +106,10 @@ async function ensureEngine() {
     viewport = engineModule.createViewport(els.viewport, { onCameraChange: scheduleCameraSave });
     try {
       const ui = await import('./armature/ui.js');
-      armUI = ui.mountArmatureUI({ viewport, store: armStore, container: els.viewport, t, toast });
+      armUI = ui.mountArmatureUI({
+        viewport, store: armStore, container: els.viewport, t, toast,
+        isPainting: () => skinFlags.painting
+      });
       // Only reveal armature controls once they are wired to the live engine.
       document.getElementById('armBar').hidden = false;
       document.querySelector('.tab[data-tab="armature"]').hidden = false;
@@ -109,6 +117,22 @@ async function ensureEngine() {
       // The armature tools are optional: the viewer keeps working without them.
       console.error('armature UI failed to load', err);
       toast(`Armature: ${err.message}`, { error: true, ms: 8000 });
+    }
+    try {
+      const rt = await import('./skin/runtime.js');
+      skinRuntime = rt.createSkinRuntime({
+        viewport, store: armStore,
+        onChange: () => { scheduleArmSave(); skinUI?.render(); }
+      });
+      const sui = await import('./skin/ui.js');
+      skinUI = sui.mountSkinUI({
+        viewport, store: armStore, runtime: skinRuntime, container: els.viewport,
+        t, toast, flags: skinFlags, scheduleSave: scheduleArmSave
+      });
+    } catch (err) {
+      // Skinning is optional: a failure here must never hide the model or the bones.
+      console.error('skin UI failed to load', err);
+      toast(`Skin: ${err.message}`, { error: true, ms: 8000 });
     }
     return viewport;
   } catch (err) {
@@ -236,6 +260,7 @@ async function importFile(file) {
       cameraState: null
     });
 
+    skinRuntime?.clear();
     viewport.setModel(object);
     liveStats = stats;
     current = meta;
@@ -263,11 +288,13 @@ async function openProject(id) {
     const { object, animations } = await importerModule.parseModelFile(file);
     const stats = computeStats(object, { animations: animations.length });
 
+    skinRuntime?.clear();
     viewport.setModel(object);
     if (meta.cameraState) viewport.setCameraState(meta.cameraState);
     liveStats = stats;
     current = meta;
     loadArmature(meta.armatures || null);
+    skinRuntime?.restore(meta.skin || null, viewport.getModelObject());
     store.setLastProjectId(id);
     setEmpty(false);
     els.importErrors.hidden = true;
@@ -281,6 +308,8 @@ async function openProject(id) {
 }
 
 function closeCurrent() {
+  skinRuntime?.clear();
+  skinFlags.painting = false;
   viewport?.clearModel();
   current = null;
   loadArmature(null);
@@ -414,3 +443,13 @@ async function boot() {
 }
 
 boot();
+
+// Test hook: only with ?debug=1 (used by automated browser checks, harmless otherwise).
+if (new URLSearchParams(location.search).has('debug')) {
+  window.rigStudio = {
+    get skin() { return skinRuntime; },
+    get viewport() { return viewport; },
+    get armature() { return armStore; }
+  };
+}
+

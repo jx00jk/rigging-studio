@@ -307,3 +307,9 @@ input[type="range"].input { padding: 0; min-height: 28px; }
 .bone-label.selected { color: #f2c14e; border-color: #f2c14e; }
 
 .armbar[hidden] { display: none; }
+
+/* Touch-friendly controls for bone editing: at least 44px targets. */
+#armBar .btn, #editSection .btn, #poseSection .btn, #armatureTab .btn {
+  min-height: 44px;
+  min-width: 44px;
+}

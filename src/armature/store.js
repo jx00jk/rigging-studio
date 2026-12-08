@@ -88,6 +88,8 @@ function mirrorPoint(p, axis) {
 
 export function createArmatureStore(initial = null) {
   let state = initial ? cloneState(initial) : emptyState();
+  // Gesture key: consecutive commits with the same key (one drag) share one undo step.
+  let gestureKey = null;
   const past = [];
   const future = [];
   const listeners = new Set();
@@ -114,12 +116,15 @@ export function createArmatureStore(initial = null) {
     }
   }
 
-  function commit(mutator) {
+  function commit(mutator, gesture = null) {
     const next = cloneState(state);
     const result = mutator(next);
     validate(next);
-    past.push(state);
-    if (past.length > HISTORY_LIMIT) past.shift();
+    if (!(gesture && gesture === gestureKey)) {
+      past.push(state);
+      if (past.length > HISTORY_LIMIT) past.shift();
+    }
+    gestureKey = gesture;
     future.length = 0;
     state = next;
     sanitizeSelection();
@@ -336,20 +341,25 @@ export function createArmatureStore(initial = null) {
       });
     },
 
-    setBonePoints(armId, boneId, { head, tail }) {
+    setBonePoints(armId, boneId, { head, tail }, gesture = null) {
       commit((s) => {
         const bone = findBone(findArmature(s, armId), boneId);
         if (head) bone.head = [...head];
         if (tail) bone.tail = [...tail];
-      });
+      }, gesture);
     },
 
-    moveBone(armId, boneId, delta) {
+    moveBone(armId, boneId, delta, gesture = null) {
       commit((s) => {
         const bone = findBone(findArmature(s, armId), boneId);
         bone.head = vadd3(bone.head, delta);
         bone.tail = vadd3(bone.tail, delta);
-      });
+      }, gesture);
+    },
+
+    // Ends the current drag so the next gesture starts a new undo step.
+    endGesture() {
+      gestureKey = null;
     },
 
     // Rotates the bone around its head (edit mode). Euler degrees in armature space.
@@ -410,11 +420,11 @@ export function createArmatureStore(initial = null) {
     },
 
     // Pose mode: sets the bone's euler rotation (degrees).
-    setPose(armId, boneId, eulerDeg) {
+    setPose(armId, boneId, eulerDeg, gesture = null) {
       commit((s) => {
         const bone = findBone(findArmature(s, armId), boneId);
         bone.pose = eulerDeg.map((v) => Number(v) || 0);
-      });
+      }, gesture);
     },
 
     resetPose(armId) {
@@ -426,6 +436,7 @@ export function createArmatureStore(initial = null) {
     // ---------- history ----------
     undo() {
       if (!past.length) return false;
+      gestureKey = null;
       future.push(state);
       state = past.pop();
       sanitizeSelection();
@@ -435,6 +446,7 @@ export function createArmatureStore(initial = null) {
 
     redo() {
       if (!future.length) return false;
+      gestureKey = null;
       past.push(state);
       state = future.pop();
       sanitizeSelection();

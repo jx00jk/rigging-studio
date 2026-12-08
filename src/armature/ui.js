@@ -2,6 +2,7 @@
 // Loaded lazily together with the 3D engine. Every control below is wired to a real operation.
 
 import { createArmatureView } from './view.js';
+import { createDirectManipulation } from './direct.js';
 import { solveArmature, MIN_BONE_LENGTH } from './skeleton.js';
 import { ArmatureError } from './store.js';
 import { vsub, vlen } from './math.js';
@@ -11,7 +12,7 @@ const ROTATE_STEP = 15; // degrees per rotate press
 
 const $ = (id) => document.getElementById(id);
 
-export function mountArmatureUI({ viewport, store, container, t, toast }) {
+export function mountArmatureUI({ viewport, store, container, t, toast, isPainting = () => false }) {
   const view = createArmatureView(viewport, container);
 
   const el = {
@@ -48,6 +49,8 @@ export function mountArmatureUI({ viewport, store, container, t, toast }) {
   };
 
   let placing = null; // { armId, parentId, stage: 'head' | 'tail', head }
+  // One-finger drags on bones and handles (edit/pose modes). Not used while placing new bones.
+  const direct = createDirectManipulation({ viewport, store, container, shouldHandle: () => !placing && !isPainting() });
   let statusText = '';
 
   // ---------- helpers ----------
@@ -485,6 +488,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast }) {
     render,
     dispose() {
       unsubscribe();
+      direct.dispose();
       view.dispose();
     }
   };

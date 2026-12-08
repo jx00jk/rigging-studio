@@ -157,8 +157,8 @@ Object.assign(STRINGS.ar, {
     info: { world: 'عالمي', local: 'محلي (بالنسبة للأب)' },
     hint: {
       object: 'اضغط «عرض» للتبديل إلى «تحرير» أو «وضعية»',
-      edit: 'اضغط على المجسم لتحديد بداية العظمة ثم نهايتها، أو اضغط على عظمة لتحديدها',
-      pose: 'اضغط على عظمة لتحديدها ثم حرّك المنزلقات لتغيير وضعيتها'
+      edit: 'اسحب جسم العظمة لتحريكها، أو اسحب طرفيها لتغيير شكلها. أو استخدم الأزرار بالأسفل.',
+      pose: 'اسحب العظمة بإصبعك لتدويرها، أو حرّك المنزلقات في اللوحة'
     },
     status: {
       pickHead: 'اضغط على سطح المجسم لتحديد نقطة بداية العظمة',
@@ -218,8 +218,8 @@ Object.assign(STRINGS.en, {
     info: { world: 'World', local: 'Local (to parent)' },
     hint: {
       object: 'Tap “View” to switch to “Edit” or “Pose”',
-      edit: 'Tap the model to set a bone’s start then end, or tap a bone to select it',
-      pose: 'Tap a bone to select it, then move the sliders to pose it'
+      edit: 'Drag a bone to move it, or drag its ends to reshape it. Buttons are below.',
+      pose: 'Drag a bone with one finger to rotate it, or use the sliders in the panel'
     },
     status: {
       pickHead: 'Tap the model surface to set the bone start',
@@ -246,3 +246,82 @@ Object.assign(STRINGS.en, {
     poseReset: 'Pose reset to rest position'
   }
 });
+
+Object.assign(STRINGS.ar, {
+  skin: {
+    title: 'الربط والأوزان',
+    bind: 'ربط المجسم بالهيكل',
+    auto: 'أوزان تلقائية',
+    paint: 'رسم الأوزان',
+    view: 'عرض التدرج',
+    add: 'إضافة',
+    sub: 'طرح',
+    replace: 'استبدال',
+    brushMode: 'الوضع',
+    size: 'الحجم',
+    strength: 'القوة',
+    soft: 'النعومة',
+    lock: 'قفل مجموعة هذه العظمة',
+    norm: 'تطبيع',
+    smooth: 'تنعيم',
+    mirror: 'مرآة',
+    clear: 'حذف وزن العظمة',
+    undo: 'تراجع الأوزان',
+    export: 'تصدير GLB',
+    bound: 'مربوط',
+    notBound: 'غير مربوط بعد: اضغط «ربط المجسم بالهيكل»',
+    vertices: 'رأس',
+    needModelAndArm: 'افتح مجسمًا وأنشئ هيكلًا أولًا',
+    selectBone: 'حدّد عظمة أولًا',
+    autoDone: 'تم حساب الأوزان تلقائيًا',
+    normDone: 'تم التطبيع',
+    smoothDone: 'تم التنعيم',
+    mirrorDone: 'تم نسخ الأوزان بالمرآة',
+    clearDone: 'تم حذف وزن العظمة',
+    nothingToUndo: 'لا شيء للتراجع',
+    paintOn: 'وضع الرسم مفعّل: ارسم بإصبع واحد على المجسم',
+    paintOff: 'تم إيقاف وضع الرسم',
+    exported: 'تم تصدير الملف',
+    error: 'خطأ'
+  }
+});
+
+Object.assign(STRINGS.en, {
+  skin: {
+    title: 'Binding & weights',
+    bind: 'Bind model to armature',
+    auto: 'Automatic weights',
+    paint: 'Weight paint',
+    view: 'Show gradient',
+    add: 'Add',
+    sub: 'Subtract',
+    replace: 'Replace',
+    brushMode: 'Mode',
+    size: 'Size',
+    strength: 'Strength',
+    soft: 'Softness',
+    lock: 'Lock this bone’s group',
+    norm: 'Normalize',
+    smooth: 'Smooth',
+    mirror: 'Mirror',
+    clear: 'Clear bone weight',
+    undo: 'Undo weights',
+    export: 'Export GLB',
+    bound: 'Bound',
+    notBound: 'Not bound yet: tap “Bind model to armature”',
+    vertices: 'vertices',
+    needModelAndArm: 'Open a model and create an armature first',
+    selectBone: 'Select a bone first',
+    autoDone: 'Automatic weights computed',
+    normDone: 'Normalized',
+    smoothDone: 'Smoothed',
+    mirrorDone: 'Weights mirrored',
+    clearDone: 'Bone weight cleared',
+    nothingToUndo: 'Nothing to undo',
+    paintOn: 'Paint mode on: paint with one finger on the model',
+    paintOff: 'Paint mode off',
+    exported: 'File exported',
+    error: 'Error'
+  }
+});
+

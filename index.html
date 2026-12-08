@@ -139,6 +139,36 @@
         <label class="check"><input type="checkbox" id="showLabels" checked> <span data-i18n="arm.showLabels">أسماء العظام</span></label>
         <label class="check"><input type="checkbox" id="showAxes" checked> <span data-i18n="arm.showAxes">المحاور</span></label>
       </div>
+
+      <div id="skinSection" class="section">
+        <div class="section-title" data-i18n="skin.title">الربط والأوزان</div>
+        <div class="pad">
+          <button class="btn primary" id="skinBindBtn" data-i18n="skin.bind">ربط المجسم بالهيكل</button>
+          <button class="btn" id="skinAutoBtn" data-i18n="skin.auto">أوزان تلقائية</button>
+          <button class="btn" id="skinPaintBtn" data-i18n="skin.paint">رسم الأوزان</button>
+          <button class="btn" id="skinViewBtn" data-i18n="skin.view">عرض التدرج</button>
+        </div>
+        <label class="field"><span data-i18n="skin.brushMode">الوضع</span>
+          <select id="skinBrushMode" class="input">
+            <option value="add" data-i18n="skin.add">إضافة</option>
+            <option value="sub" data-i18n="skin.sub">طرح</option>
+            <option value="replace" data-i18n="skin.replace">استبدال</option>
+          </select>
+        </label>
+        <label class="field"><span data-i18n="skin.size">الحجم</span><input id="skinSize" class="input" type="range" min="1" max="100" value="40"></label>
+        <label class="field"><span data-i18n="skin.strength">القوة</span><input id="skinStrength" class="input" type="range" min="1" max="100" value="60"></label>
+        <label class="field"><span data-i18n="skin.soft">النعومة</span><input id="skinSoft" class="input" type="range" min="0" max="100" value="50"></label>
+        <label class="check"><input type="checkbox" id="skinLock"> <span data-i18n="skin.lock">قفل مجموعة هذه العظمة</span></label>
+        <div class="pad">
+          <button class="btn" id="skinNormBtn" data-i18n="skin.norm">تطبيع</button>
+          <button class="btn" id="skinSmoothBtn" data-i18n="skin.smooth">تنعيم</button>
+          <button class="btn" id="skinMirrorBtn" data-i18n="skin.mirror">مرآة</button>
+          <button class="btn" id="skinClearBtn" data-i18n="skin.clear">حذف وزن العظمة</button>
+          <button class="btn" id="skinUndoBtn" data-i18n="skin.undo">تراجع الأوزان</button>
+          <button class="btn" id="skinExportBtn" data-i18n="skin.export">تصدير GLB</button>
+        </div>
+        <div id="skinInfo" class="info"></div>
+      </div>
     </div>
 
     <div id="projectsTab" class="tab-body" hidden>
