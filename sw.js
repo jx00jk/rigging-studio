@@ -4,7 +4,7 @@
 // files and the sample model included) so the app works offline after first use.
 // Bump CACHE_VERSION whenever app files change so phones pick up the update.
 
-const CACHE_VERSION = 'rigging-studio-v3';
+const CACHE_VERSION = 'rigging-studio-v4';
 
 const SHELL = [
   './',
@@ -50,7 +50,9 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   event.respondWith(
-    caches.match(req).then((cached) => {
+    // Look only in the current cache. caches.match() searches every cache and
+    // could return a stale file left over from an older version.
+    caches.open(CACHE_VERSION).then((cache) => cache.match(req)).then((cached) => {
       if (cached) return cached;
       return fetch(req)
         .then((res) => {
@@ -61,7 +63,7 @@ self.addEventListener('fetch', (event) => {
           return res;
         })
         .catch(() => {
-          if (req.mode === 'navigate') return caches.match('./index.html');
+          if (req.mode === 'navigate') return caches.open(CACHE_VERSION).then((c) => c.match('./index.html'));
           return Response.error();
         });
     })
