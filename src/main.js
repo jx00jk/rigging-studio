@@ -41,16 +41,22 @@ let skinUI = null;
 const skinFlags = { painting: false, weightView: false };
 
 // Autosave the armature into the current project (debounced, bound to the project at change time).
-function scheduleArmSave() {
+let skinPending = false;   // skin data changed since the last save
+function scheduleArmSave(skinChanged = false) {
   if (armLoading || !current) return;
+  if (skinChanged) skinPending = true;
   const projectId = current.id;
   const snapshot = armStore.getState();
   clearTimeout(armSaveTimer);
   armSaveTimer = setTimeout(async () => {
     try {
-      // serialized here, not per change, so long paint strokes stay cheap
-      const skin = skinRuntime && skinRuntime.has() ? skinRuntime.serialize() : null;
-      await store.update(projectId, { armatures: snapshot, skin });
+      // Skin weights are large: only re-serialized when they actually changed.
+      const patch = { armatures: snapshot };
+      if (skinPending && skinRuntime && skinRuntime.consumeDirty()) {
+        patch.skin = skinRuntime.serialize();
+      }
+      skinPending = false;
+      await store.update(projectId, patch);
     } catch (err) {
       console.error('armature save failed', err);
     }
@@ -122,7 +128,7 @@ async function ensureEngine() {
       const rt = await import('./skin/runtime.js');
       skinRuntime = rt.createSkinRuntime({
         viewport, store: armStore,
-        onChange: () => { scheduleArmSave(); skinUI?.render(); }
+        onChange: () => { scheduleArmSave(true); skinUI?.render(); }
       });
       const sui = await import('./skin/ui.js');
       skinUI = sui.mountSkinUI({

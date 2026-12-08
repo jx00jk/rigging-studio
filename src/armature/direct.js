@@ -203,6 +203,10 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
 
   function endDrag() {
     if (!drag) return;
+    // apply the last pending position before the gesture closes
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    if (pendingMove) updateDrag(pendingMove);
+    pendingMove = null;
     drag = null;
     store.endGesture();
     viewport.controls.enabled = true;
@@ -224,9 +228,20 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     e.stopPropagation();
   }
 
+  // Pointer moves arrive faster than the screen refreshes. Keep only the latest position and
+  // apply it once per frame: one store update and one redraw per frame instead of per event.
+  let pendingMove = null;
+  let raf = 0;
   function onMove(e) {
     if (!drag) return;
-    updateDrag(e);
+    pendingMove = { clientX: e.clientX, clientY: e.clientY };
+    if (!raf) {
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        if (drag && pendingMove) updateDrag(pendingMove);
+        pendingMove = null;
+      });
+    }
   }
 
   function onUp() {

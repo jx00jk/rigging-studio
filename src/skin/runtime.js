@@ -159,6 +159,7 @@ export function createSkinRuntime({ viewport, store, onChange = () => {} }) {
   }
 
   function refreshAll() {
+    dirtySkin = true;
     for (const e of entries.values()) {
       uploadInfluences(e);
       refreshColors(e);
@@ -206,7 +207,8 @@ export function createSkinRuntime({ viewport, store, onChange = () => {} }) {
     const object = viewport.getModelObject();
     const arm = armature(armId);
     if (!object || !arm) return 0;
-    if (boundObject !== object) clear();
+    // Re-binding replaces the previous binding: old SkinnedMeshes are removed from the scene first.
+    clear();
     boundObject = object;
     let count = 0;
     meshesOf(object).forEach((mesh, i) => {
@@ -252,6 +254,7 @@ export function createSkinRuntime({ viewport, store, onChange = () => {} }) {
   // ---------- per-group tools ----------
 
   function setActiveBone(boneId) {
+    if (boneId === activeBoneId) return;   // store changes fire constantly; only real switches cost work
     activeBoneId = boneId;
     for (const e of entries.values()) if (boneId) ensureGroup(e.sm, boneId);
     refreshAll();
@@ -451,6 +454,14 @@ export function createSkinRuntime({ viewport, store, onChange = () => {} }) {
     if (entries.size) reconcile(s.getState ? s.getState() : store.getState());
   });
 
+  // Set whenever skin data changes; the project save reads and clears it.
+  let dirtySkin = false;
+  function consumeDirty() {
+    const was = dirtySkin;
+    dirtySkin = false;
+    return was;
+  }
+
   const unsubFrame = viewport.onFrame(() => {
     const obj = viewport.getModelObject();
     if (entries.size && obj !== boundObject) clear();   // model was replaced
@@ -585,6 +596,7 @@ export function createSkinRuntime({ viewport, store, onChange = () => {} }) {
     modelRadius,
     undo,
     serialize,
+    consumeDirty,
     restore,
     clear,
     exportGLB,

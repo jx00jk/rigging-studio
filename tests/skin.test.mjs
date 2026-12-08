@@ -95,6 +95,20 @@ test('autoWeights: each vertex totals 1, at most 4 influences, nearest bone domi
   assert.ok(sm.groups.get('high')[1] > sm.groups.get('low')[1], 'vertex 1 belongs to high bone');
 });
 
+test('autoWeights is local: a vertex far from a bone gets no weight from it', () => {
+  const pos = new Float32Array([0, 0.5, 0, 10, 0.5, 0]);
+  const bones = [
+    { id: 'near', head: [0, 0, 0], tail: [0, 1, 0] },
+    { id: 'far', head: [10, 0, 0], tail: [10, 1, 0] }
+  ];
+  const sm = createSkinMesh({ armatureId: 'a', vertexCount: 2 });
+  autoWeights(sm, pos, bones, { smoothIterations: 0 });
+  assert.equal(sm.groups.get('far')[0], 0, 'vertex at x=0 is not influenced by the bone at x=10');
+  assert.equal(sm.groups.get('near')[1], 0, 'vertex at x=10 is not influenced by the bone at x=0');
+  assert.equal(sm.groups.get('near')[0], 1);
+  assert.equal(sm.groups.get('far')[1], 1);
+});
+
 test('brush add increases the active group only near the centre', () => {
   const pos = new Float32Array([0, 0, 0, 5, 0, 0]);
   const sm = createSkinMesh({ armatureId: 'a', vertexCount: 2 });

@@ -190,35 +190,46 @@ function distToSegment(p, a, b) {
   return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }
 
-// Distance-based automatic weights. Each vertex is weighted by inverse distance to every
-// bone segment, keeps the strongest MAX_INFLUENCES bones, and is normalized to 1.
+// Automatic weights with local influence. Each bone pulls on vertices near its segment with a
+// Gaussian falloff whose width follows the bone's length, so a bone moves only its own part of
+// the body. Weights below WEIGHT_CUTOFF are dropped, and each vertex keeps its strongest
+// MAX_INFLUENCES bones and is normalized to 1. A vertex far from every bone follows the nearest one.
 // bones: [{ id, head:[x,y,z], tail:[x,y,z] }] in the same space as positions.
-export function autoWeights(sm, positions, bones, { power = 3, smoothIterations = 2, adjacency = null } = {}) {
+export const WEIGHT_CUTOFF = 0.02;
+
+export function autoWeights(sm, positions, bones, { smoothIterations = 2, adjacency = null } = {}) {
   const n = sm.vertexCount;
   const raw = bones.map(() => new Float32Array(n));
+  const sigma = bones.map((b) => {
+    const len = Math.hypot(b.tail[0] - b.head[0], b.tail[1] - b.head[1], b.tail[2] - b.head[2]);
+    return Math.max(0.4 * len, 0.06);
+  });
   const p = [0, 0, 0];
   for (let v = 0; v < n; v++) {
     p[0] = positions[v * 3]; p[1] = positions[v * 3 + 1]; p[2] = positions[v * 3 + 2];
-    let total = 0;
+    let nearest = 0, nearestD = Infinity, total = 0;
     for (let b = 0; b < bones.length; b++) {
       const d = distToSegment(p, bones[b].head, bones[b].tail);
-      const w = 1 / Math.pow(d + 1e-3, power);
-      raw[b][v] = w;
-      total += w;
+      if (d < nearestD) { nearestD = d; nearest = b; }
+      const g = Math.exp(-0.5 * (d / sigma[b]) * (d / sigma[b]));
+      raw[b][v] = g;
+      total += g;
     }
-    // keep the strongest influences only
+    if (total < 1e-12) {
+      // far from every bone: follow the nearest one entirely
+      for (let b = 0; b < bones.length; b++) raw[b][v] = b === nearest ? 1 : 0;
+      continue;
+    }
+    // keep the strongest influences, drop tiny ones, normalize
     const order = bones.map((_, b) => b).sort((x, y) => raw[y][v] - raw[x][v]);
     let kept = 0;
     for (let k = 0; k < order.length; k++) {
       const b = order[k];
-      if (k < MAX_INFLUENCES) kept += raw[b][v];
-      else raw[b][v] = 0;
+      const w = k < MAX_INFLUENCES ? raw[b][v] / total : 0;
+      raw[b][v] = w >= WEIGHT_CUTOFF ? w : 0;
+      kept += raw[b][v];
     }
-    for (let k = 0; k < Math.min(MAX_INFLUENCES, order.length); k++) {
-      const b = order[k];
-      raw[b][v] = kept > EPS ? raw[b][v] / kept : 0;
-    }
-    void total;
+    for (let b = 0; b < bones.length; b++) raw[b][v] = kept > EPS ? raw[b][v] / kept : 0;
   }
   for (let b = 0; b < bones.length; b++) {
     sm.groups.set(bones[b].id, raw[b]);
