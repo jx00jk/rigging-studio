@@ -15,7 +15,7 @@ const HANDLE_PX = 26;   // hit radius around a handle, in CSS pixels
 const BODY_PX = 22;     // hit distance from the bone's centre line
 const HANDLE_RADIUS_PX = 9;   // drawn handle radius on screen
 const POSE_DEG_PER_PX = 0.5;  // pose-mode rotation speed
-const RING_PX = 70;           // rotation ring radius on screen
+const RING_PX = 46;           // rotation ring radius on screen (smaller so it does not cover the limb)
 const RING_HIT_PX = 16;       // touch distance that grabs a ring
 const RING_SAMPLES = 96;
 const RING_COLORS = [0xe0555a, 0x5cc96a, 0x5a8ff0];  // X red, Y green, Z blue, as in Blender/Nomad
@@ -23,10 +23,16 @@ const ARROW_PX = 64;          // move-arrow length on screen
 const ARROW_HIT_PX = 14;      // touch distance that grabs an arrow
 const RING_EDGE_ON = 0.2;     // rings seen almost edge-on cannot be dragged (their angle is unstable)
 const RING_MAX_STEP_DEG = 25; // largest rotation applied per pointer update (guards against jumps)
+const SCALE_PX = 13;          // scale handle radius on screen (orange, at the bone's centre)
+const SCALE_HIT_PX = 26;      // touch distance that grabs the scale handle
+const SCALE_COLOR = 0xf08a3c;
+const MIN_SCALE = 0.1;        // a bone never shrinks below 10% of its size on a single drag
 
 export function createDirectManipulation({ viewport, store, container, shouldHandle = () => true, onSelect }) {
   const camera = viewport.camera;
   const scene = viewport.scene;
+  // Active gizmo tool: 'move' (edit mode arrows), 'rotate' (pose mode rings), 'scale' (edit mode scale handle).
+  let tool = 'move';
   const handleGroup = new THREE.Group();
   handleGroup.name = 'BoneHandles';
   scene.add(handleGroup);
@@ -50,7 +56,7 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
   const ringGroup = new THREE.Group();
   ringGroup.name = 'PoseRings';
   scene.add(ringGroup);
-  const ringGeo = new THREE.TorusGeometry(1, 0.04, 8, 96);
+  const ringGeo = new THREE.TorusGeometry(1, 0.018, 8, 96);  // thin line, like Nomad's rings
   const rings = [0, 1, 2].map((k) => {
     const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: RING_COLORS[k], depthTest: false, transparent: true, opacity: 0.9 }));
     m.name = `PoseRing-${k}`;
@@ -86,7 +92,7 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
   });
 
   function arrowTarget() {
-    if (store.getMode() !== 'edit') return null;
+    if (store.getMode() !== 'edit' || tool !== 'move') return null;
     return handleTarget();
   }
 
@@ -155,6 +161,26 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     return bone ? { arm, bone } : null;
   }
 
+  // Scale handle (scale tool): an orange sphere at the bone's centre. Dragging it along the bone stretches or shrinks the bone.
+  const scaleMat = new THREE.MeshBasicMaterial({ color: SCALE_COLOR, depthTest: false, transparent: true, opacity: 0.95 });
+  const scaleMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), scaleMat);
+  scaleMesh.name = 'ScaleHandle';
+  scaleMesh.renderOrder = 31;
+  scaleMesh.visible = false;
+  scene.add(scaleMesh);
+
+  function placeScale() {
+    const target = handleTarget();
+    if (!target || tool !== 'scale') {
+      scaleMesh.visible = false;
+      return;
+    }
+    const mid = vscale(vadd(target.bone.head, target.bone.tail), 0.5);
+    scaleMesh.visible = true;
+    scaleMesh.position.set(...mid);
+    scaleMesh.scale.setScalar(SCALE_PX * worldPerPixel(mid));
+  }
+
   function placeRings() {
     const target = poseTarget();
     if (!target) {
@@ -166,7 +192,8 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     const radius = RING_PX * worldPerPixel(bone.head);
     rings.forEach((ring, k) => {
       const { a } = ringBasis(axes[k]);
-      ring.visible = true;
+      // A ring seen edge-on collapses into a flat bar and its angle is unstable: hide it instead.
+      ring.visible = !ringEdgeOn(k, target);
       ring.position.set(...bone.head);
       ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), a);
       ring.scale.setScalar(radius);
@@ -248,6 +275,10 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
         ring.scale.setScalar(r);
       }
     }
+    if (scaleMesh.visible) {
+      const st = handleTarget();
+      if (st) scaleMesh.scale.setScalar(SCALE_PX * worldPerPixel(vscale(vadd(st.bone.head, st.bone.tail), 0.5)));
+    }
     if (headMesh.visible) {
       const target = handleTarget();
       if (target) {
@@ -257,7 +288,7 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       }
     }
   });
-  const unsubStore = store.subscribe(() => { placeHandles(); placeRings(); placeArrows(); });
+  const unsubStore = store.subscribe(() => { placeHandles(); placeRings(); placeArrows(); placeScale(); });
   placeHandles();
   placeRings();
   placeArrows();
@@ -303,6 +334,14 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       if (best) return { kind: 'ring', axis: best.k, armId: pose.arm.id, boneId: pose.bone.id };
     }
     const target = handleTarget();
+    if (target && tool === 'scale') {
+      const { arm, bone } = target;
+      const mid = vscale(vadd(bone.head, bone.tail), 0.5);
+      const s = toScreen(mid);
+      if (Math.hypot(clientX - s.x, clientY - s.y) <= SCALE_HIT_PX) {
+        return { kind: 'scale', armId: arm.id, boneId: bone.id };
+      }
+    }
     if (target) {
       const { arm, bone } = target;
       for (const end of ['head', 'tail']) {
@@ -369,7 +408,16 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     const arm = store.getState().armatures.find((a) => a.id === hit.armId);
     const bone = arm.bones.find((b) => b.id === hit.boneId);
 
-    if (hit.kind === 'arrow') {
+    if (hit.kind === 'scale') {
+      const mid = vscale(vadd(bone.head, bone.tail), 0.5);
+      const dir = vsub(bone.tail, bone.head);
+      const len = vlen(dir);
+      if (len < 1e-9) return false;
+      const unit = vscale(dir, 1 / len);
+      const start = axisParam(e.clientX, e.clientY, mid, unit);
+      if (start === null) return false;
+      drag = { kind: 'scale', armId: hit.armId, boneId: hit.boneId, origin: mid, unit, start, half: len / 2, head0: bone.head.slice(), tail0: bone.tail.slice(), gesture: `drag-${++gestureSeq}` };
+    } else if (hit.kind === 'arrow') {
       const mid = vscale(vadd(bone.head, bone.tail), 0.5);
       const dir = AXES[hit.axis];
       const start = axisParam(e.clientX, e.clientY, mid, dir);
@@ -411,6 +459,14 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
         const delta = vsub(p, drag.last);
         drag.last = p;
         if (vlen(delta) > 0) store.moveBone(drag.armId, drag.boneId, delta, drag.gesture);
+      } else if (drag.kind === 'scale') {
+        const t = axisParam(e.clientX, e.clientY, drag.origin, drag.unit);
+        if (t === null) return;
+        // Pointer moves along the bone: each end moves by the same amount, so the bone stretches about its centre.
+        const ratio = Math.max(MIN_SCALE, 1 + (t - drag.start) / drag.half);
+        const head = vadd(drag.origin, vscale(vsub(drag.head0, drag.origin), ratio));
+        const tail = vadd(drag.origin, vscale(vsub(drag.tail0, drag.origin), ratio));
+        store.setBonePoints(drag.armId, drag.boneId, { head, tail }, drag.gesture);
       } else if (drag.kind === 'arrow') {
         const t = axisParam(e.clientX, e.clientY, drag.origin, AXES[drag.axis]);
         if (t === null) return;
@@ -515,10 +571,22 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       for (const a of arrows) a.children.forEach((m) => m.material.dispose());
       ringGeo.dispose();
       for (const r of rings) r.material.dispose();
+      scene.remove(scaleMesh);
+      scaleMesh.geometry.dispose();
+      scaleMat.dispose();
       scene.remove(handleGroup);
       handleGeo.dispose();
       handleMat.head.dispose();
       handleMat.tail.dispose();
+    },
+    setTool(next) {
+      tool = next;
+      placeArrows();
+      placeRings();
+      placeScale();
+    },
+    getTool() {
+      return tool;
     },
     // exposed for tests
     _hitTest: hitTest
