@@ -19,6 +19,10 @@ const RING_PX = 70;           // rotation ring radius on screen
 const RING_HIT_PX = 16;       // touch distance that grabs a ring
 const RING_SAMPLES = 96;
 const RING_COLORS = [0xe0555a, 0x5cc96a, 0x5a8ff0];  // X red, Y green, Z blue, as in Blender/Nomad
+const ARROW_PX = 64;          // move-arrow length on screen
+const ARROW_HIT_PX = 14;      // touch distance that grabs an arrow
+const RING_EDGE_ON = 0.2;     // rings seen almost edge-on cannot be dragged (their angle is unstable)
+const RING_MAX_STEP_DEG = 25; // largest rotation applied per pointer update (guards against jumps)
 
 export function createDirectManipulation({ viewport, store, container, shouldHandle = () => true, onSelect }) {
   const camera = viewport.camera;
@@ -55,6 +59,65 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     ringGroup.add(m);
     return m;
   });
+
+  // ---------- move arrows (edit mode) ----------
+  // Three arrows at the bone's centre, one per world axis. Dragging an arrow slides the whole bone along it.
+  const arrowGroup = new THREE.Group();
+  arrowGroup.name = 'MoveArrows';
+  scene.add(arrowGroup);
+  const shaftGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.8, 8);
+  const tipGeo = new THREE.ConeGeometry(0.075, 0.2, 10);
+  const AXES = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const arrows = AXES.map((axis, k) => {
+    const mat = new THREE.MeshBasicMaterial({ color: RING_COLORS[k], depthTest: false, transparent: true, opacity: 0.95 });
+    const g = new THREE.Group();
+    g.name = `MoveArrow-${k}`;
+    const shaft = new THREE.Mesh(shaftGeo, mat);
+    shaft.position.y = 0.4;
+    const tip = new THREE.Mesh(tipGeo, mat);
+    tip.position.y = 0.9;
+    g.add(shaft, tip);
+    g.renderOrder = 29;
+    g.visible = false;
+    g.userData.axis = axis;
+    g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...axis));
+    arrowGroup.add(g);
+    return g;
+  });
+
+  function arrowTarget() {
+    if (store.getMode() !== 'edit') return null;
+    return handleTarget();
+  }
+
+  function placeArrows() {
+    const target = arrowTarget();
+    if (!target) {
+      for (const a of arrows) a.visible = false;
+      return;
+    }
+    const mid = vscale(vadd(target.bone.head, target.bone.tail), 0.5);
+    const len = ARROW_PX * worldPerPixel(mid);
+    for (const a of arrows) {
+      a.visible = true;
+      a.position.set(...mid);
+      a.scale.setScalar(len);
+    }
+  }
+
+  // Closest point on the world axis line (through `origin`, direction `dir`) to the pointer's ray.
+  // Returns the scalar position along the axis, or null if the ray is parallel to the axis.
+  function axisParam(clientX, clientY, origin, dir) {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndcOf(clientX, clientY), camera);
+    const u = ray.ray.direction;
+    const v = new THREE.Vector3(...dir);
+    const w0 = new THREE.Vector3().subVectors(ray.ray.origin, new THREE.Vector3(...origin));
+    const b = u.dot(v), c = v.dot(v), d = u.dot(w0), e = v.dot(w0);
+    const denom = c - b * b;      // a = u.u = 1
+    if (Math.abs(denom) < 1e-9) return null;
+    return (e - b * d) / denom;
+  }
 
   // Axis k of the pose rotation, in world space: parent's posed rotation * bone's rest rotation.
   function poseAxes(arm, bone) {
@@ -108,6 +171,14 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), a);
       ring.scale.setScalar(radius);
     });
+  }
+
+  // True when the ring's plane is nearly parallel to the view direction.
+  function ringEdgeOn(k, target) {
+    const axis = new THREE.Vector3(...poseAxes(target.arm, target.bone)[k]).normalize();
+    const view = new THREE.Vector3();
+    camera.getWorldDirection(view);
+    return Math.abs(axis.dot(view)) < RING_EDGE_ON;
   }
 
   // Screen-space distance from the pointer to ring k (sampled outline).
@@ -164,6 +235,11 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
 
   // Keep handles a constant size on screen as the camera moves.
   const unsubFrame = viewport.onFrame(() => {
+    const arrowAim = arrowTarget();
+    if (arrowAim) {
+      const len = ARROW_PX * worldPerPixel(vscale(vadd(arrowAim.bone.head, arrowAim.bone.tail), 0.5));
+      for (const a of arrows) a.scale.setScalar(len);
+    }
     const ringTarget = poseTarget();
     if (ringTarget) {
       const r = RING_PX * worldPerPixel(ringTarget.bone.head);
@@ -181,9 +257,10 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       }
     }
   });
-  const unsubStore = store.subscribe(() => { placeHandles(); placeRings(); });
+  const unsubStore = store.subscribe(() => { placeHandles(); placeRings(); placeArrows(); });
   placeHandles();
   placeRings();
+  placeArrows();
 
   // ---------- screen-space picking ----------
 
@@ -202,10 +279,24 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
 
   // Returns { kind: 'handle', end: 'head'|'tail', armId, boneId } | { kind: 'body', ... } | null
   function hitTest(clientX, clientY) {
+    const aim = arrowTarget();
+    if (aim) {
+      const mid = vscale(vadd(aim.bone.head, aim.bone.tail), 0.5);
+      const len = ARROW_PX * worldPerPixel(mid);
+      let best = null;
+      for (let k = 0; k < 3; k++) {
+        const a = toScreen(mid);
+        const tip = toScreen(vadd(mid, vscale(AXES[k], len)));
+        const d = distToSegment(clientX, clientY, a, tip);
+        if (d <= ARROW_HIT_PX && (!best || d < best.d)) best = { d, k };
+      }
+      if (best) return { kind: 'arrow', axis: best.k, armId: aim.arm.id, boneId: aim.bone.id };
+    }
     const pose = poseTarget();
     if (pose) {
       let best = null;
       for (let k = 0; k < 3; k++) {
+        if (ringEdgeOn(k, pose)) continue;
         const d = ringDistance(k, clientX, clientY, pose);
         if (d <= RING_HIT_PX && (!best || d < best.d)) best = { d, k };
       }
@@ -269,6 +360,7 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     if (mode === 'object') return false;
     if (hit.kind === 'handle' && mode !== 'edit') return false;
     if (hit.kind === 'ring' && mode !== 'pose') return false;
+    if (hit.kind === 'arrow' && mode !== 'edit') return false;
 
     const sel = store.getSelection();
     if (sel.activeBoneId !== hit.boneId || sel.armatureId !== hit.armId) {
@@ -277,7 +369,13 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     const arm = store.getState().armatures.find((a) => a.id === hit.armId);
     const bone = arm.bones.find((b) => b.id === hit.boneId);
 
-    if (hit.kind === 'ring') {
+    if (hit.kind === 'arrow') {
+      const mid = vscale(vadd(bone.head, bone.tail), 0.5);
+      const dir = AXES[hit.axis];
+      const start = axisParam(e.clientX, e.clientY, mid, dir);
+      if (start === null) return false;
+      drag = { kind: 'arrow', armId: hit.armId, boneId: hit.boneId, axis: hit.axis, origin: mid, last: start, gesture: `drag-${++gestureSeq}` };
+    } else if (hit.kind === 'ring') {
       const axis = poseAxes(arm, bone)[hit.axis];
       const basis = ringBasis(axis);
       const center = bone.head.slice();
@@ -313,6 +411,12 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
         const delta = vsub(p, drag.last);
         drag.last = p;
         if (vlen(delta) > 0) store.moveBone(drag.armId, drag.boneId, delta, drag.gesture);
+      } else if (drag.kind === 'arrow') {
+        const t = axisParam(e.clientX, e.clientY, drag.origin, AXES[drag.axis]);
+        if (t === null) return;
+        const step = t - drag.last;
+        drag.last = t;
+        if (Math.abs(step) > 0) store.moveBone(drag.armId, drag.boneId, vscale(AXES[drag.axis], step), drag.gesture);
       } else if (drag.kind === 'ring') {
         const angle = ringAngle(e.clientX, e.clientY, drag.center, drag.basis);
         if (angle === null) return;
@@ -320,6 +424,8 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
         if (delta > Math.PI) delta -= Math.PI * 2;
         if (delta < -Math.PI) delta += Math.PI * 2;
         drag.lastAngle = angle;
+        const maxStep = (RING_MAX_STEP_DEG * Math.PI) / 180;
+        delta = Math.max(-maxStep, Math.min(maxStep, delta));
         const bone = store.getState().armatures.find((a) => a.id === drag.armId).bones.find((b) => b.id === drag.boneId);
         const next = (bone.pose || [0, 0, 0]).slice();
         next[drag.axis] += (delta * 180) / Math.PI;
@@ -403,6 +509,10 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       unsubStore();
       endDrag();
       scene.remove(ringGroup);
+      scene.remove(arrowGroup);
+      shaftGeo.dispose();
+      tipGeo.dispose();
+      for (const a of arrows) a.children.forEach((m) => m.material.dispose());
       ringGeo.dispose();
       for (const r of rings) r.material.dispose();
       scene.remove(handleGroup);
