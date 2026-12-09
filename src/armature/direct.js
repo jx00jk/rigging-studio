@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { vsub, vadd, vscale, vlen, qFromTo, qrotate } from './math.js';
 import { solveArmature } from './skeleton.js';
+import { createMoveGizmo } from '../gizmo/move.js';
 
 const HANDLE_PX = 26;   // hit radius around a handle, in CSS pixels
 const BODY_PX = 22;     // hit distance from the bone's centre line
@@ -19,8 +20,6 @@ const RING_PX = 46;           // rotation ring radius on screen (smaller so it d
 const RING_HIT_PX = 16;       // touch distance that grabs a ring
 const RING_SAMPLES = 96;
 const RING_COLORS = [0xe0555a, 0x5cc96a, 0x5a8ff0];  // X red, Y green, Z blue, as in Blender/Nomad
-const ARROW_PX = 64;          // move-arrow length on screen
-const ARROW_HIT_PX = 14;      // touch distance that grabs an arrow
 const RING_EDGE_ON = 0.2;     // rings seen almost edge-on cannot be dragged (their angle is unstable)
 const RING_MAX_STEP_DEG = 25; // largest rotation applied per pointer update (guards against jumps)
 const SCALE_PX = 13;          // scale handle radius on screen (orange, at the bone's centre)
@@ -31,7 +30,7 @@ const MIN_SCALE = 0.1;        // a bone never shrinks below 10% of its size on a
 export function createDirectManipulation({ viewport, store, container, shouldHandle = () => true, onSelect }) {
   const camera = viewport.camera;
   const scene = viewport.scene;
-  // Active gizmo tool: 'move' (edit mode arrows), 'rotate' (pose mode rings), 'scale' (edit mode scale handle).
+  // Active gizmo tool: 'move' (edit mode move gizmo), 'rotate' (pose mode rings), 'scale' (edit mode scale handle).
   let tool = 'move';
   const handleGroup = new THREE.Group();
   handleGroup.name = 'BoneHandles';
@@ -66,49 +65,34 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     return m;
   });
 
-  // ---------- move arrows (edit mode) ----------
-  // Three arrows at the bone's centre, one per world axis. Dragging an arrow slides the whole bone along it.
-  const arrowGroup = new THREE.Group();
-  arrowGroup.name = 'MoveArrows';
-  scene.add(arrowGroup);
-  const shaftGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.8, 8);
-  const tipGeo = new THREE.ConeGeometry(0.075, 0.2, 10);
-  const AXES = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-  const arrows = AXES.map((axis, k) => {
-    const mat = new THREE.MeshBasicMaterial({ color: RING_COLORS[k], depthTest: false, transparent: true, opacity: 0.95 });
-    const g = new THREE.Group();
-    g.name = `MoveArrow-${k}`;
-    const shaft = new THREE.Mesh(shaftGeo, mat);
-    shaft.position.y = 0.4;
-    const tip = new THREE.Mesh(tipGeo, mat);
-    tip.position.y = 0.9;
-    g.add(shaft, tip);
-    g.renderOrder = 29;
-    g.visible = false;
-    g.userData.axis = axis;
-    g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...axis));
-    arrowGroup.add(g);
-    return g;
-  });
+  // ---------- move gizmo (edit mode, move tool) ----------
+  // Drawing and drag maths live in ../gizmo/move.js. This file only supplies the bone and the pointer rays.
+  const moveGizmo = createMoveGizmo({ scene });
 
-  function arrowTarget() {
+  function moveTarget() {
     if (store.getMode() !== 'edit' || tool !== 'move') return null;
     return handleTarget();
   }
 
-  function placeArrows() {
-    const target = arrowTarget();
+  function placeMove() {
+    const target = moveTarget();
     if (!target) {
-      for (const a of arrows) a.visible = false;
+      moveGizmo.hide();
       return;
     }
     const mid = vscale(vadd(target.bone.head, target.bone.tail), 0.5);
-    const len = ARROW_PX * worldPerPixel(mid);
-    for (const a of arrows) {
-      a.visible = true;
-      a.position.set(...mid);
-      a.scale.setScalar(len);
-    }
+    moveGizmo.show(mid, worldPerPixel(mid));
+  }
+
+  // Pointer ray as plain arrays, the form the gizmo maths uses.
+  function rayAt(clientX, clientY) {
+    const r = new THREE.Raycaster();
+    r.setFromCamera(ndcOf(clientX, clientY), camera);
+    return { origin: r.ray.origin.toArray(), dir: r.ray.direction.toArray() };
+  }
+
+  function viewNormal() {
+    return camera.getWorldDirection(new THREE.Vector3()).toArray();
   }
 
   // Closest point on the world axis line (through `origin`, direction `dir`) to the pointer's ray.
@@ -262,11 +246,7 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
 
   // Keep handles a constant size on screen as the camera moves.
   const unsubFrame = viewport.onFrame(() => {
-    const arrowAim = arrowTarget();
-    if (arrowAim) {
-      const len = ARROW_PX * worldPerPixel(vscale(vadd(arrowAim.bone.head, arrowAim.bone.tail), 0.5));
-      for (const a of arrows) a.scale.setScalar(len);
-    }
+    placeMove();
     const ringTarget = poseTarget();
     if (ringTarget) {
       const r = RING_PX * worldPerPixel(ringTarget.bone.head);
@@ -288,10 +268,10 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       }
     }
   });
-  const unsubStore = store.subscribe(() => { placeHandles(); placeRings(); placeArrows(); placeScale(); });
+  const unsubStore = store.subscribe(() => { placeHandles(); placeRings(); placeMove(); placeScale(); });
   placeHandles();
   placeRings();
-  placeArrows();
+  placeMove();
 
   // ---------- screen-space picking ----------
 
@@ -310,18 +290,10 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
 
   // Returns { kind: 'handle', end: 'head'|'tail', armId, boneId } | { kind: 'body', ... } | null
   function hitTest(clientX, clientY) {
-    const aim = arrowTarget();
+    const aim = moveTarget();
     if (aim) {
-      const mid = vscale(vadd(aim.bone.head, aim.bone.tail), 0.5);
-      const len = ARROW_PX * worldPerPixel(mid);
-      let best = null;
-      for (let k = 0; k < 3; k++) {
-        const a = toScreen(mid);
-        const tip = toScreen(vadd(mid, vscale(AXES[k], len)));
-        const d = distToSegment(clientX, clientY, a, tip);
-        if (d <= ARROW_HIT_PX && (!best || d < best.d)) best = { d, k };
-      }
-      if (best) return { kind: 'arrow', axis: best.k, armId: aim.arm.id, boneId: aim.bone.id };
+      const handle = moveGizmo.pick(clientX, clientY, toScreen);
+      if (handle) return { kind: 'gizmo', handle, armId: aim.arm.id, boneId: aim.bone.id };
     }
     const pose = poseTarget();
     if (pose) {
@@ -399,7 +371,7 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     if (mode === 'object') return false;
     if (hit.kind === 'handle' && mode !== 'edit') return false;
     if (hit.kind === 'ring' && mode !== 'pose') return false;
-    if (hit.kind === 'arrow' && mode !== 'edit') return false;
+    if (hit.kind === 'gizmo' && mode !== 'edit') return false;
 
     const sel = store.getSelection();
     if (sel.activeBoneId !== hit.boneId || sel.armatureId !== hit.armId) {
@@ -417,12 +389,10 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       const start = axisParam(e.clientX, e.clientY, mid, unit);
       if (start === null) return false;
       drag = { kind: 'scale', armId: hit.armId, boneId: hit.boneId, origin: mid, unit, start, half: len / 2, head0: bone.head.slice(), tail0: bone.tail.slice(), gesture: `drag-${++gestureSeq}` };
-    } else if (hit.kind === 'arrow') {
-      const mid = vscale(vadd(bone.head, bone.tail), 0.5);
-      const dir = AXES[hit.axis];
-      const start = axisParam(e.clientX, e.clientY, mid, dir);
-      if (start === null) return false;
-      drag = { kind: 'arrow', armId: hit.armId, boneId: hit.boneId, axis: hit.axis, origin: mid, last: start, gesture: `drag-${++gestureSeq}` };
+    } else if (hit.kind === 'gizmo') {
+      const session = moveGizmo.begin(hit.handle, rayAt(e.clientX, e.clientY), viewNormal());
+      if (!session) return false;
+      drag = { kind: 'gizmo', armId: hit.armId, boneId: hit.boneId, session, gesture: `drag-${++gestureSeq}` };
     } else if (hit.kind === 'ring') {
       const axis = poseAxes(arm, bone)[hit.axis];
       const basis = ringBasis(axis);
@@ -467,12 +437,9 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
         const head = vadd(drag.origin, vscale(vsub(drag.head0, drag.origin), ratio));
         const tail = vadd(drag.origin, vscale(vsub(drag.tail0, drag.origin), ratio));
         store.setBonePoints(drag.armId, drag.boneId, { head, tail }, drag.gesture);
-      } else if (drag.kind === 'arrow') {
-        const t = axisParam(e.clientX, e.clientY, drag.origin, AXES[drag.axis]);
-        if (t === null) return;
-        const step = t - drag.last;
-        drag.last = t;
-        if (Math.abs(step) > 0) store.moveBone(drag.armId, drag.boneId, vscale(AXES[drag.axis], step), drag.gesture);
+      } else if (drag.kind === 'gizmo') {
+        const delta = moveGizmo.update(drag.session, rayAt(e.clientX, e.clientY));
+        if (delta) store.moveBone(drag.armId, drag.boneId, delta, drag.gesture);
       } else if (drag.kind === 'ring') {
         const angle = ringAngle(e.clientX, e.clientY, drag.center, drag.basis);
         if (angle === null) return;
@@ -504,6 +471,7 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
 
   function endDrag() {
     if (!drag) return;
+    if (drag.kind === 'gizmo') moveGizmo.end();
     // apply the last pending position before the gesture closes
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
     if (pendingMove) updateDrag(pendingMove);
@@ -565,10 +533,7 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       unsubStore();
       endDrag();
       scene.remove(ringGroup);
-      scene.remove(arrowGroup);
-      shaftGeo.dispose();
-      tipGeo.dispose();
-      for (const a of arrows) a.children.forEach((m) => m.material.dispose());
+      moveGizmo.dispose();
       ringGeo.dispose();
       for (const r of rings) r.material.dispose();
       scene.remove(scaleMesh);
@@ -581,7 +546,7 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     },
     setTool(next) {
       tool = next;
-      placeArrows();
+      placeMove();
       placeRings();
       placeScale();
     },

@@ -86,6 +86,23 @@ function mirrorPoint(p, axis) {
   return q;
 }
 
+const CONNECT_EPS = 1e-6;
+
+function sameSpot(a, b) {
+  return Math.abs(a[0] - b[0]) < CONNECT_EPS && Math.abs(a[1] - b[1]) < CONNECT_EPS && Math.abs(a[2] - b[2]) < CONNECT_EPS;
+}
+
+// Translates `bone` by delta, then the children connected to its old tail, recursively.
+function translateWithConnected(arm, bone, delta, seen) {
+  if (seen.has(bone.id)) return;
+  seen.add(bone.id);
+  const oldTail = bone.tail.slice();
+  const connected = arm.bones.filter((c) => c.parent === bone.id && sameSpot(c.head, oldTail));
+  bone.head = vadd3(bone.head, delta);
+  bone.tail = vadd3(bone.tail, delta);
+  for (const child of connected) translateWithConnected(arm, child, delta, seen);
+}
+
 export function createArmatureStore(initial = null) {
   let state = initial ? cloneState(initial) : emptyState();
   // Gesture key: consecutive commits with the same key (one drag) share one undo step.
@@ -349,11 +366,12 @@ export function createArmatureStore(initial = null) {
       }, gesture);
     },
 
+    // Moves a bone and the children connected to it (their head sits on this bone's tail).
+    // The parent does not move. Unconnected children stay where they are.
     moveBone(armId, boneId, delta, gesture = null) {
       commit((s) => {
-        const bone = findBone(findArmature(s, armId), boneId);
-        bone.head = vadd3(bone.head, delta);
-        bone.tail = vadd3(bone.tail, delta);
+        const arm = findArmature(s, armId);
+        translateWithConnected(arm, findBone(arm, boneId), delta, new Set());
       }, gesture);
     },
 
