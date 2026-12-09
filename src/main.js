@@ -8,6 +8,7 @@ import { createProjectStore } from './project.js';
 import { baseName, formatBytes } from './fileTypes.js';
 import { getRigSystems } from './rig/registry.js';
 import { createArmatureStore } from './armature/store.js';
+import { buildProjectPayload, parseProjectPayload, ProjectFileError, safeFileBase } from './projectio.js';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -28,6 +29,9 @@ const els = {
   statsGrid: $('statsGrid'),
   importErrors: $('importErrors'),
   projectList: $('projectList'),
+  exportProjBtn: $('exportProjBtn'),
+  importProjBtn: $('importProjBtn'),
+  projectInput: $('projectInput'),
   toast: $('toast')
 };
 
@@ -250,6 +254,64 @@ async function deleteProject(id) {
   renderProjects();
 }
 
+// ---------- portable project files (.rigproj) ----------
+
+async function exportProject() {
+  if (!current) {
+    toast(t('projNoCurrent'), { error: true });
+    return;
+  }
+  try {
+    const modelFile = await store.getFile(current.id);
+    if (!modelFile) throw new Error('missing model');
+    const payload = buildProjectPayload({
+      name: current.name,
+      fileName: current.fileName,
+      fileType: current.fileType,
+      cameraState: viewport?.getCameraState?.() ?? current.cameraState,
+      armatures: armStore.getState(),
+      skin: skinRuntime ? skinRuntime.serialize() : null,
+      modelBytes: new Uint8Array(await modelFile.arrayBuffer())
+    });
+    const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeFileBase(current.name)}.rigproj`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast(t('projExported'));
+  } catch (err) {
+    console.error(err);
+    toast(errorMessage(err), { error: true, ms: 5000 });
+  }
+}
+
+async function importProject(file) {
+  toast(t('loading'), { ms: 60000 });
+  try {
+    const data = parseProjectPayload(await file.text());
+    const modelFile = new File([data.modelBytes], data.fileName || 'model', { type: data.fileType || '' });
+    const meta = await store.create({
+      name: data.name || baseName(modelFile.name),
+      file: modelFile,
+      stats: null,
+      cameraState: data.cameraState ?? null
+    });
+    await store.update(meta.id, { armatures: data.armatures ?? null, skin: data.skin ?? null });
+    await openProject(meta.id);
+    renderProjects();
+    if (current?.id !== meta.id) throw new Error(t('projImportFailed'));
+    toast(t('projImported'));
+  } catch (err) {
+    console.error(err);
+    const msg = err instanceof ProjectFileError ? t('projErr_' + err.code) : errorMessage(err);
+    toast(msg, { error: true, ms: 5000 });
+  }
+}
+
 // ---------- open / import / close ----------
 
 async function importFile(file) {
@@ -379,6 +441,14 @@ els.resetCam.addEventListener('click', () => {
 });
 
 els.removeBtn.addEventListener('click', removeModel);
+
+els.exportProjBtn.addEventListener('click', exportProject);
+els.importProjBtn.addEventListener('click', () => els.projectInput.click());
+els.projectInput.addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (file) importProject(file);
+});
 
 async function loadSample(name) {
   try {

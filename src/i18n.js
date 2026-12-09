@@ -325,3 +325,29 @@ Object.assign(STRINGS.en, {
   }
 });
 
+
+// Portable project files (.rigproj)
+Object.assign(STRINGS.ar, {
+  projExport: 'تصدير المشروع الحالي',
+  projImport: 'استيراد مشروع',
+  projExported: 'تم تجهيز ملف المشروع للتنزيل',
+  projImported: 'تم استيراد المشروع مع العظام والأوزان',
+  projNoCurrent: 'افتح مشروعاً أولاً ثم صدّره',
+  projErr_badJson: 'الملف ليس JSON صالحاً',
+  projErr_notProject: 'هذا الملف ليس مشروع Rigging Studio',
+  projErr_newerVersion: 'صيغة المشروع أحدث من هذا الإصدار من التطبيق',
+  projErr_noModel: 'ملف المشروع لا يحتوي على نموذج',
+  projImportFailed: 'تعذر استيراد المشروع'
+});
+Object.assign(STRINGS.en, {
+  projExport: 'Export current project',
+  projImport: 'Import project',
+  projExported: 'Project file ready to download',
+  projImported: 'Project imported with bones and weights',
+  projNoCurrent: 'Open a project first, then export it',
+  projErr_badJson: 'The file is not valid JSON',
+  projErr_notProject: 'This is not a Rigging Studio project file',
+  projErr_newerVersion: 'This project was made by a newer version of the app',
+  projErr_noModel: 'The project file contains no model',
+  projImportFailed: 'Could not import the project'
+});

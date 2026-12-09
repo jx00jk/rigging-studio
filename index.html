@@ -172,6 +172,11 @@
     </div>
 
     <div id="projectsTab" class="tab-body" hidden>
+      <div class="row proj-io">
+        <button class="btn primary" id="exportProjBtn" data-i18n="projExport">تصدير المشروع الحالي</button>
+        <button class="btn" id="importProjBtn" data-i18n="projImport">استيراد مشروع</button>
+        <input type="file" id="projectInput" accept=".rigproj,.json,application/json" hidden>
+      </div>
       <div class="list" id="projectList"></div>
     </div>
   </section>
