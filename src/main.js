@@ -543,7 +543,19 @@ async function boot() {
   }
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('SW failed', err));
+    // When a new version of the app takes over, reload once so the phone shows the new tools
+    // without the user clearing the cache. First visits have no previous controller, so no reload there.
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !reloaded) {
+        reloaded = true;
+        location.reload();
+      }
+    });
+    navigator.serviceWorker.register('./sw.js')
+      .then((reg) => reg.update().catch(() => {}))
+      .catch((err) => console.warn('SW failed', err));
   }
 }
 
