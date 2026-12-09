@@ -1,33 +1,39 @@
-// Direct manipulation of bones with one finger, through the gizmos.
+// Direct manipulation of bones with one finger, through the gizmo (Nomad style).
 //
-//   Edit mode: the move gizmo (arrows, plane handles, free move) moves the selected bone.
-//              Head and tail handles reshape it. Dragging the bone body moves it freely.
-//   Pose mode: the rotate gizmo (rings, outer ring, free sphere, pivot dot) turns the selected bone
-//              about its pivot. The pivot can be dragged without moving the bone.
-//   Object mode: nothing is intercepted, so the camera and tap-to-select keep working.
+// Edit mode only. The selected bone shows one gizmo at the middle of its body:
+//   arrows (x, y, z)          slide the whole bone along that world axis
+//   plane squares (on arrows) slide the bone inside the plane of two axes
+//   brown disk (centre)       slides the bone freely in the plane facing the camera
+//   coloured arcs (x, y, z)   turn the bone around the middle, about that world axis
+//   dark arc                  turns the bone around the axis pointing at the viewer
+//   orange outer ring         scales the bone about its middle (pull out = bigger)
+// One part is used per press. The part being dragged turns yellow and the rest fade.
+// A purple trail shows the path of the finger during a drag, and a red dot marks the last touch.
 //
-// Anything not touching a gizmo part, handle or bone is left to the camera (OrbitControls).
-// Hit tests use screen-space distance, so thin bones and small handles are easy to hit with a finger.
-// Each drag is one undo step (store gesture key).
+// The two joints (ends of the selected bone) reshape the bone on their own. Pressing a joint hides
+// the gizmo until the finger lifts. Pressing the body only selects the bone; it never moves it.
+// Anything else is left to the camera (OrbitControls).
 //
-// Drawing and drag maths live in ../gizmo/move.js and ../gizmo/rotate.js. Bone turn and pivot
-// maths live in ../gizmo/rotate-math.js. This file only connects them to the store and the pointer.
+// Drawing and drag maths live in ../gizmo/. This file connects them to the store and the pointer.
 
 import * as THREE from 'three';
-import { vsub, vadd, vscale, vlen } from './math.js';
+import { vsub, vadd, vscale } from './math.js';
 import { solveArmature } from './skeleton.js';
 import { createMoveGizmo } from '../gizmo/move.js';
 import { createRotateGizmo } from '../gizmo/rotate.js';
-import { pivotWorld, turnedPose, movedPivot } from '../gizmo/rotate-math.js';
+import { pivotWorld, turnedPose } from '../gizmo/rotate-math.js';
+import { createTrail } from '../gizmo/trail.js';
 
-const HANDLE_PX = 26;         // hit radius around a head/tail handle, in CSS pixels
-const BODY_PX = 22;           // hit distance from the bone's centre line
-const HANDLE_RADIUS_PX = 9;   // drawn handle radius on screen
+const HANDLE_PX = 26;          // hit radius around a joint, in CSS pixels
+const BODY_PX = 22;            // hit distance from the bone's centre line
+const HANDLE_RADIUS_PX = 9;    // drawn joint radius on screen
+const INDICATOR_PX = 4;        // red last-touch dot radius on screen
 
 export function createDirectManipulation({ viewport, store, container, shouldHandle = () => true }) {
   const camera = viewport.camera;
   const scene = viewport.scene;
 
+  // ---------- joints (ends of the selected bone) ----------
   const handleGroup = new THREE.Group();
   handleGroup.name = 'BoneHandles';
   scene.add(handleGroup);
@@ -45,20 +51,27 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     handleGroup.add(m);
   }
 
-  // Move gizmo (edit mode) and rotate gizmo (pose mode).
+  // ---------- gizmo, trail, last-touch dot ----------
   const moveGizmo = createMoveGizmo({ scene });
   const rotateGizmo = createRotateGizmo({ scene });
+  const trail = createTrail();
 
-  function handleTarget() {
-    if (store.getMode() !== 'edit') return null;
-    return selectedBone();
-  }
+  const indicatorMat = new THREE.MeshBasicMaterial({ color: 0xff4d6d, depthTest: false, transparent: true, opacity: 0.95 });
+  const indicatorGeo = new THREE.SphereGeometry(1, 10, 8);
+  const indicator = new THREE.Mesh(indicatorGeo, indicatorMat);
+  indicator.name = 'TouchDot';
+  indicator.renderOrder = 35;
+  indicator.visible = false;
+  scene.add(indicator);
+  let touchPoint = null;
 
-  function poseTarget() {
-    if (store.getMode() !== 'pose') return null;
-    return selectedBone();
-  }
+  let drag = null;       // active gesture
+  let pointers = 0;      // active pointer count (a second finger hands the gesture to the camera)
+  let gestureSeq = 0;
 
+  // ---------- targets ----------
+
+  // The selected bone of the active armature, or null.
   function selectedBone() {
     const sel = store.getSelection();
     if (!sel.armatureId || !sel.activeBoneId) return null;
@@ -67,34 +80,85 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     return bone ? { arm, bone } : null;
   }
 
+  // The gizmo and joints are shown only in edit mode, for the selected bone.
+  function editTarget() {
+    return store.getMode() === 'edit' ? selectedBone() : null;
+  }
+
   function currentArm(armId) {
     return store.getState().armatures.find((a) => a.id === armId);
   }
 
-  function placeMove() {
-    const target = handleTarget();
-    if (!target) {
-      moveGizmo.hide();
-      return;
-    }
-    const mid = vscale(vadd(target.bone.head, target.bone.tail), 0.5);
-    moveGizmo.show(mid, worldPerPixel(mid));
+  // Middle of the bone in the current pose (where the move arrows sit).
+  function bodyMiddle(target) {
+    const posed = solveArmature(target.arm).get(target.bone.id).posed;
+    return vscale(vadd(posed.head, posed.tail), 0.5);
   }
 
-  // The rotate gizmo sits on the bone's pivot, with the camera's axes for the outer and free parts.
-  function placeRotate() {
-    const target = poseTarget();
-    if (!target) {
+  function cameraAxes() {
+    const m = camera.matrixWorld;
+    return {
+      camRight: new THREE.Vector3().setFromMatrixColumn(m, 0).normalize().toArray(),
+      camUp: new THREE.Vector3().setFromMatrixColumn(m, 1).normalize().toArray(),
+      toward: camera.getWorldDirection(new THREE.Vector3()).negate().toArray()
+    };
+  }
+
+  // ---------- placement ----------
+
+  // Screen-space size of one pixel at a world point (perspective camera).
+  function worldPerPixel(point) {
+    const rect = container.getBoundingClientRect();
+    const dist = camera.position.distanceTo(new THREE.Vector3(...point));
+    const h = 2 * dist * Math.tan((camera.fov * Math.PI) / 360);
+    return h / Math.max(rect.height, 1);
+  }
+
+  function placeGizmos() {
+    const target = editTarget();
+    if (!target || (drag && drag.kind === 'handle')) {
+      moveGizmo.hide();
       rotateGizmo.hide();
+      indicator.visible = false;
       return;
     }
+    const mid = bodyMiddle(target);
+    moveGizmo.show(mid, worldPerPixel(mid));
     const solved = solveArmature(target.arm);
     const center = pivotWorld(target.arm, target.bone.id, solved);
-    const m = camera.matrixWorld;
-    const camRight = new THREE.Vector3().setFromMatrixColumn(m, 0).normalize().toArray();
-    const camUp = new THREE.Vector3().setFromMatrixColumn(m, 1).normalize().toArray();
-    const toward = camera.getWorldDirection(new THREE.Vector3()).negate().toArray();
-    rotateGizmo.show({ center, worldPerPx: worldPerPixel(center), camRight, camUp, toward });
+    rotateGizmo.show({ center, worldPerPx: worldPerPixel(center), ...cameraAxes() });
+    indicator.visible = touchPoint != null;
+  }
+
+  function placeHandles() {
+    const target = editTarget();
+    if (!target) {
+      headMesh.visible = tailMesh.visible = false;
+      return;
+    }
+    const { bone } = target;
+    for (const [mesh, p] of [[headMesh, bone.head], [tailMesh, bone.tail]]) {
+      mesh.visible = true;
+      mesh.position.set(p[0], p[1], p[2]);
+      mesh.scale.setScalar(HANDLE_RADIUS_PX * worldPerPixel(p));
+    }
+  }
+
+  // Keep everything a constant size on screen as the camera moves.
+  const unsubFrame = viewport.onFrame(() => {
+    placeGizmos();
+    placeHandles();
+    if (indicator.visible && touchPoint) indicator.scale.setScalar(INDICATOR_PX * worldPerPixel(touchPoint));
+  });
+  const unsubStore = store.subscribe(() => { placeHandles(); placeGizmos(); });
+  placeHandles();
+  placeGizmos();
+
+  // ---------- rays, planes and screen maths ----------
+
+  function ndcOf(clientX, clientY) {
+    const r = container.getBoundingClientRect();
+    return new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
   }
 
   // Pointer ray as plain arrays, the form the gizmo maths uses.
@@ -108,44 +172,16 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     return camera.getWorldDirection(new THREE.Vector3()).toArray();
   }
 
-  let drag = null;       // active gesture
-  let pointers = 0;      // active pointer count (pinch cancels a drag)
-  let gestureSeq = 0;
-
-  // Screen-space size of one pixel at a world point (perspective camera).
-  function worldPerPixel(point) {
-    const rect = container.getBoundingClientRect();
-    const dist = camera.position.distanceTo(new THREE.Vector3(...point));
-    const h = 2 * dist * Math.tan((camera.fov * Math.PI) / 360);
-    return h / Math.max(rect.height, 1);
+  // Point where the pointer's ray meets the plane through `origin` facing the camera.
+  function planePoint(clientX, clientY, origin) {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndcOf(clientX, clientY), camera);
+    const normal = new THREE.Vector3();
+    camera.getWorldDirection(normal);
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, new THREE.Vector3(...origin));
+    const out = new THREE.Vector3();
+    return ray.ray.intersectPlane(plane, out) ? [out.x, out.y, out.z] : null;
   }
-
-  function placeHandles() {
-    const target = handleTarget();
-    if (!target) {
-      headMesh.visible = tailMesh.visible = false;
-      return;
-    }
-    const { bone } = target;
-    for (const [mesh, p] of [[headMesh, bone.head], [tailMesh, bone.tail]]) {
-      mesh.visible = true;
-      mesh.position.set(p[0], p[1], p[2]);
-      mesh.scale.setScalar(HANDLE_RADIUS_PX * worldPerPixel(p));
-    }
-  }
-
-  // Keep gizmos and handles a constant size on screen as the camera moves.
-  const unsubFrame = viewport.onFrame(() => {
-    placeMove();
-    placeRotate();
-    placeHandles();
-  });
-  const unsubStore = store.subscribe(() => { placeHandles(); placeMove(); placeRotate(); });
-  placeHandles();
-  placeMove();
-  placeRotate();
-
-  // ---------- screen-space picking ----------
 
   function toScreen(p) {
     const rect = container.getBoundingClientRect();
@@ -160,30 +196,42 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     return Math.hypot(px - (a.x + abx * t), py - (a.y + aby * t));
   }
 
-  // Returns { kind: 'gizmo', handle, ... } (edit) | { kind: 'rotate', part, ... } (pose)
-  //       | { kind: 'handle', end, ... } | { kind: 'body', ... } | null
+  // Sets the red last-touch dot where the finger is, on the plane through the bone's middle.
+  function touchAt(clientX, clientY, target) {
+    const p = planePoint(clientX, clientY, bodyMiddle(target));
+    if (!p) return;
+    touchPoint = p;
+    indicator.position.set(p[0], p[1], p[2]);
+    indicator.scale.setScalar(INDICATOR_PX * worldPerPixel(p));
+    indicator.visible = true;
+  }
+
+  // Which part of the gizmo is being dragged: the other gizmo fades while one is active.
+  function setBusy(kind) {
+    moveGizmo.setBusy(kind === 'rotate');
+    rotateGizmo.setBusy(kind === 'move');
+  }
+
+  // ---------- picking ----------
+
+  // Returns { kind: 'handle', end } | { kind: 'move', handle } | { kind: 'rotate', part } | { kind: 'body' } | null
   function hitTest(clientX, clientY) {
-    const mode = store.getMode();
-    if (mode === 'edit') {
-      const aim = handleTarget();
-      if (aim) {
-        const handle = moveGizmo.pick(clientX, clientY, toScreen);
-        if (handle) return { kind: 'gizmo', handle, armId: aim.arm.id, boneId: aim.bone.id };
-        for (const end of ['head', 'tail']) {
-          const s = toScreen(aim.bone[end]);
-          if (Math.hypot(clientX - s.x, clientY - s.y) <= HANDLE_PX) {
-            return { kind: 'handle', end, armId: aim.arm.id, boneId: aim.bone.id };
-          }
+    const target = editTarget();
+    if (target) {
+      const { arm, bone } = target;
+      // Joints first: they must always work.
+      for (const end of ['head', 'tail']) {
+        const s = toScreen(bone[end]);
+        if (Math.hypot(clientX - s.x, clientY - s.y) <= HANDLE_PX) {
+          return { kind: 'handle', end, armId: arm.id, boneId: bone.id };
         }
       }
-    } else if (mode === 'pose') {
-      const aim = poseTarget();
-      if (aim) {
-        const part = rotateGizmo.pick(clientX, clientY, toScreen);
-        if (part) return { kind: 'rotate', part, armId: aim.arm.id, boneId: aim.bone.id };
-      }
+      const handle = moveGizmo.pick(clientX, clientY, toScreen);
+      if (handle) return { kind: 'move', handle, armId: arm.id, boneId: bone.id };
+      const part = rotateGizmo.pick(clientX, clientY, toScreen);
+      if (part) return { kind: 'rotate', part, armId: arm.id, boneId: bone.id };
     }
-    // Bones of the active armature (body hit, nearest first).
+    // Bodies of the active armature (nearest first). A body press only selects the bone.
     const sel = store.getSelection();
     const arm = store.getState().armatures.find((a) => a.id === sel.armatureId);
     if (!arm) return null;
@@ -198,109 +246,94 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
 
   // ---------- gestures ----------
 
-  function ndcOf(clientX, clientY) {
-    const r = container.getBoundingClientRect();
-    return new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
-  }
-
-  // Point where the pointer's ray meets the plane through `origin` facing the camera.
-  function planePoint(clientX, clientY, origin) {
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(ndcOf(clientX, clientY), camera);
-    const normal = new THREE.Vector3();
-    camera.getWorldDirection(normal);
-    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, new THREE.Vector3(...origin));
-    const out = new THREE.Vector3();
-    return ray.ray.intersectPlane(plane, out) ? [out.x, out.y, out.z] : null;
-  }
-
+  // Returns true when the gesture is taken (the camera then does not move).
   function startDrag(hit, e) {
-    const mode = store.getMode();
     // Object mode: never intercept, so the camera and tap-to-select keep working.
-    if (mode === 'object') return false;
-    if (hit.kind === 'gizmo' && mode !== 'edit') return false;
-    if (hit.kind === 'handle' && mode !== 'edit') return false;
-    if (hit.kind === 'rotate' && mode !== 'pose') return false;
+    if (store.getMode() !== 'edit') return false;
 
     const sel = store.getSelection();
     if (sel.activeBoneId !== hit.boneId || sel.armatureId !== hit.armId) {
       store.selectBone(hit.armId, hit.boneId);
     }
-    // In pose mode a body touch only selects the bone; the camera keeps the gesture.
-    if (hit.kind === 'body' && mode === 'pose') return false;
+    if (hit.kind === 'body') return false;
 
     const arm = currentArm(hit.armId);
     const bone = arm.bones.find((b) => b.id === hit.boneId);
+    const gesture = `drag-${++gestureSeq}`;
+    const target = { arm, bone };
 
-    if (hit.kind === 'gizmo') {
+    if (hit.kind === 'handle') {
+      drag = { kind: 'handle', armId: hit.armId, boneId: hit.boneId, end: hit.end, origin: bone[hit.end].slice(), gesture };
+      return true;
+    }
+
+    if (hit.kind === 'move') {
       const session = moveGizmo.begin(hit.handle, rayAt(e.clientX, e.clientY), viewNormal());
       if (!session) return false;
-      drag = { kind: 'move-gizmo', armId: hit.armId, boneId: hit.boneId, session, gesture: `drag-${++gestureSeq}` };
+      drag = { kind: 'move', armId: hit.armId, boneId: hit.boneId, session, gesture };
     } else if (hit.kind === 'rotate') {
-      const session = rotateGizmo.begin(hit.part, rayAt(e.clientX, e.clientY), { x: e.clientX, y: e.clientY });
+      const pointer = { x: e.clientX, y: e.clientY };
+      const session = rotateGizmo.begin(hit.part, rayAt(e.clientX, e.clientY), pointer, toScreen);
       if (!session) return false;
-      drag = { kind: 'turn', armId: hit.armId, boneId: hit.boneId, session, gesture: `drag-${++gestureSeq}` };
-    } else if (hit.kind === 'handle') {
-      const origin = bone[hit.end];
-      drag = { kind: 'endpoint', end: hit.end, armId: hit.armId, boneId: hit.boneId, origin, gesture: `drag-${++gestureSeq}` };
-    } else if (mode === 'edit') {
-      const mid = vscale(vadd(bone.head, bone.tail), 0.5);
-      const start = planePoint(e.clientX, e.clientY, mid);
-      if (!start) return false;
-      drag = { kind: 'move', armId: hit.armId, boneId: hit.boneId, origin: start, last: start, gesture: `drag-${++gestureSeq}` };
+      if (hit.part === 'scale') {
+        drag = { kind: 'scale', armId: hit.armId, boneId: hit.boneId, session, head0: bone.head.slice(), tail0: bone.tail.slice(), gesture };
+      } else {
+        drag = { kind: 'turn', armId: hit.armId, boneId: hit.boneId, session, gesture };
+      }
     } else {
       return false;
     }
+    setBusy(drag.kind === 'move' ? 'move' : 'rotate');
+    touchAt(e.clientX, e.clientY, target);
+    trail.start(e.clientX, e.clientY);
     return true;
   }
 
   function updateDrag(e) {
     if (!drag) return;
     try {
-      if (drag.kind === 'endpoint') {
+      if (drag.kind === 'handle') {
         const p = planePoint(e.clientX, e.clientY, drag.origin);
         if (!p) return;
         store.setBonePoints(drag.armId, drag.boneId, { [drag.end]: p }, drag.gesture);
       } else if (drag.kind === 'move') {
-        const p = planePoint(e.clientX, e.clientY, drag.origin);
-        if (!p) return;
-        const delta = vsub(p, drag.last);
-        drag.last = p;
-        if (vlen(delta) > 0) store.moveBone(drag.armId, drag.boneId, delta, drag.gesture);
-      } else if (drag.kind === 'move-gizmo') {
         const delta = moveGizmo.update(drag.session, rayAt(e.clientX, e.clientY));
         if (delta) store.moveBone(drag.armId, drag.boneId, delta, drag.gesture);
       } else if (drag.kind === 'turn') {
         const res = rotateGizmo.update(drag.session, rayAt(e.clientX, e.clientY), e.clientX, e.clientY);
-        if (!res) return;
-        // Read the current armature each time, so every step builds on the pose the store holds.
+        if (!res || res.kind !== 'turn') return;
+        // Read the armature each time, so every step builds on the pose the store holds.
         const arm = currentArm(drag.armId);
         const solved = solveArmature(arm);
-        if (res.kind === 'turn') {
-          store.setPoseTransform(drag.armId, drag.boneId, turnedPose(arm, drag.boneId, res.rd, solved), drag.gesture);
-        } else {
-          store.setPivot(drag.armId, drag.boneId, movedPivot(arm, drag.boneId, res.delta, solved), drag.gesture);
-        }
+        store.setPoseTransform(drag.armId, drag.boneId, turnedPose(arm, drag.boneId, res.rd, solved), drag.gesture);
+      } else if (drag.kind === 'scale') {
+        const res = rotateGizmo.update(drag.session, rayAt(e.clientX, e.clientY), e.clientX, e.clientY);
+        if (!res || res.kind !== 'scale') return;
+        store.scaleBone(drag.armId, drag.boneId, { head0: drag.head0, tail0: drag.tail0, factor: res.factor }, drag.gesture);
       }
     } catch (err) {
-      // An invalid move (e.g. zero length) is ignored; the bone keeps its last valid shape.
+      // An invalid move (e.g. a bone that would be too short) is ignored; the bone keeps its last valid shape.
     }
   }
 
   function endDrag() {
     if (!drag) return;
-    if (drag.kind === 'move-gizmo') moveGizmo.end();
-    if (drag.kind === 'turn') rotateGizmo.end();
-    // apply the last pending position before the gesture closes
+    // Apply the last pending position before the gesture closes.
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
     if (pendingMove) updateDrag(pendingMove);
     pendingMove = null;
+    if (drag.kind === 'move') moveGizmo.end();
+    if (drag.kind === 'turn' || drag.kind === 'scale') rotateGizmo.end();
+    setBusy(null);
+    trail.stop();
     drag = null;
     store.endGesture();
     viewport.controls.enabled = true;
+    placeGizmos();
+    placeHandles();
   }
 
-  // Capture phase: runs before OrbitControls sees the pointer, so a bone drag never rotates the camera.
+  // Capture phase: runs before OrbitControls sees the pointer, so a gizmo drag never rotates the camera.
   function onDown(e) {
     pointers++;
     if (pointers > 1) {
@@ -322,6 +355,7 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
   let raf = 0;
   function onMove(e) {
     if (!drag) return;
+    if (drag.kind !== 'handle') trail.add(e.clientX, e.clientY);
     pendingMove = { clientX: e.clientX, clientY: e.clientY };
     if (!raf) {
       raf = requestAnimationFrame(() => {
@@ -353,6 +387,10 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       endDrag();
       moveGizmo.dispose();
       rotateGizmo.dispose();
+      trail.dispose();
+      scene.remove(indicator);
+      indicatorGeo.dispose();
+      indicatorMat.dispose();
       scene.remove(handleGroup);
       handleGeo.dispose();
       handleMat.head.dispose();

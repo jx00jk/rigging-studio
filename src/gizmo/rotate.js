@@ -1,36 +1,43 @@
-// Rotate gizmo, in the style of Nomad Sculpt's transform gizmo, for bones.
+// Rotate gizmo for bones, in the style of Nomad Sculpt.
 //
-// Parts (all drawn at the bone's pivot):
-//   'x' 'y' 'z'  coloured rings, each turns the bone around its world axis
-//   'view'       orange outer ring, turns the bone around the axis pointing at the viewer
-//   'free'       central sphere, turns the bone freely with the drag (trackball)
-//   'pivot'      small red dot, drags the pivot (the bone itself does not move)
+// Parts (ids):
+//   'x' 'y' 'z'  coloured arcs with an arrow: turn the bone around that world axis
+//   'view'       dark arc, no arrow: turns the bone around the axis pointing at the viewer
+//   'scale'      orange outer ring: scales the bone about its middle (pull out = bigger, in = smaller)
 //
-// While a ring is dragged, the other parts hide, a yellow arc shows the swept angle,
-// and a white dot follows the finger on the ring. This module only draws and computes
-// the pointer's effect; direct.js applies the result to the store.
+// Arcs are drawn as thin tubes, so an arc seen edge-on stays visible and can still be grabbed.
+// Arcs facing the viewer fade a little. A part being dragged turns yellow and draws a yellow arc.
+//
+// This module draws and computes only. direct.js owns the pointer and applies the results.
 
 import * as THREE from 'three';
 import { rayPlaneHit, distanceToSegment, dot, sub, add, scale } from './geometry.js';
-import { axisTurn, freeTurn } from './rotate-math.js';
+import { axisTurn } from './rotate-math.js';
 
 export const AXIS = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 // Ring basis: e1 x e2 = axis, so a positive angle is a right-hand turn about the axis.
 const BASIS = { x: { e1: [0, 1, 0], e2: [0, 0, 1] }, y: { e1: [0, 0, 1], e2: [1, 0, 0] }, z: { e1: [1, 0, 0], e2: [0, 1, 0] } };
-const COLOR = { x: 0xe0555a, y: 0x5cc96a, z: 0x5a8ff0, view: 0xf08a3c, free: 0xf2f2f2, pivot: 0xff4d6d };
-const ACTIVE = 0xffd23f;
-const SAMPLES = 96;
-const OUTER_RADIUS = 1.25;
-const EDGE_ON = 0.12;          // a ring this close to edge-on cannot be grabbed (its angle is unstable)
+const COLOR = { x: 0xe0555a, y: 0x5cc96a, z: 0x5a8ff0, view: 0x6f6f6f, scale: 0xc98a5a };
+const ACTIVE_COLOR = 0xffd23f;
+const DIMMED_OPACITY = 0.2;
+const RADIUS = { x: 1, y: 1, z: 1, view: 1, scale: 1.25 };   // in gizmo units
+const RING_IDS = ['x', 'y', 'z', 'view', 'scale'];
+const ARROW_IDS = ['x', 'y', 'z'];
+const TUBE = 0.022;          // arc thickness in gizmo units
+const ARC_SEGMENTS = 128;
+const MIN_SCALE = 0.1;
+const MAX_SCALE = 10;
+const MIN_PX = 20;           // pull distance treated as the start of a scale drag
 
 export const DEFAULT_ROTATE_STYLE = {
   sizePx: 78,       // ring radius on screen
-  thickness: 1,     // multiplier for ring and arc thickness
-  opacity: 0.95,
-  hitPx: 22,        // touch radius for rings
-  freeHitPx: 18,    // touch radius for the centre sphere
-  pivotHitPx: 14    // touch radius for the pivot dot
+  opacity: 0.95,    // arc opacity when idle (faces the viewer fade a little more)
+  hitPx: 22         // touch distance that grabs an arc
 };
+
+function basisMatrix(e1, e2, axis) {
+  return new THREE.Matrix4().makeBasis(new THREE.Vector3(...e1), new THREE.Vector3(...e2), new THREE.Vector3(...axis));
+}
 
 export function createRotateGizmo({ scene }) {
   const style = { ...DEFAULT_ROTATE_STYLE };
@@ -39,148 +46,122 @@ export function createRotateGizmo({ scene }) {
   group.visible = false;
   scene.add(group);
 
-  let center = [0, 0, 0];
-  let unitsPerPx = 0;
-  let camRight = [1, 0, 0];
-  let camUp = [0, 1, 0];
-  let toward = [0, 0, 1];
-  let activeId = null;
-  let arcMesh = null;
-  let touchDot = null;
+  const torusGeo = {};
+  for (const id of RING_IDS) torusGeo[id] = new THREE.TorusGeometry(1, TUBE, 8, ARC_SEGMENTS);
+  const coneGeo = new THREE.ConeGeometry(0.07, 0.18, 10);
 
-  const matOf = (color) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: style.opacity, depthTest: false, side: THREE.DoubleSide });
-  const basisMatrix = (e1, e2, axis) => new THREE.Matrix4().makeBasis(new THREE.Vector3(...e1), new THREE.Vector3(...e2), new THREE.Vector3(...axis));
-  const innerRadius = () => 1 - 0.03 * style.thickness;
-
-  // Rings
-  const rings = {};
-  for (const k of ['x', 'y', 'z']) {
-    const mat = matOf(COLOR[k]);
-    const mesh = new THREE.Mesh(new THREE.RingGeometry(innerRadius(), 1, SAMPLES), mat);
-    mesh.quaternion.setFromRotationMatrix(basisMatrix(BASIS[k].e1, BASIS[k].e2, AXIS[k]));
+  const parts = {};   // id -> { mesh, mat, base }
+  for (const id of RING_IDS) {
+    const mat = new THREE.MeshBasicMaterial({ color: COLOR[id], transparent: true, opacity: style.opacity, depthTest: false });
+    const mesh = new THREE.Mesh(torusGeo[id], mat);
+    mesh.name = `Rotate-${id}`;
     mesh.renderOrder = 30;
-    mesh.name = `Rotate-${k}`;
+    mesh.scale.setScalar(RADIUS[id]);
+    if (ARROW_IDS.includes(id)) {
+      // Arrow at the arc's start, pointing along the direction of a positive turn (+y in ring space).
+      const arrow = new THREE.Mesh(coneGeo, mat);
+      arrow.position.set(1, 0, 0);
+      arrow.renderOrder = 30;
+      mesh.add(arrow);
+    }
     group.add(mesh);
-    rings[k] = { mesh, mat, base: COLOR[k] };
-  }
-  // Outer ring (faces the viewer; its basis is updated from the camera every show())
-  const viewMat = matOf(COLOR.view);
-  const viewMesh = new THREE.Mesh(new THREE.RingGeometry(OUTER_RADIUS - 0.03 * style.thickness, OUTER_RADIUS, SAMPLES), viewMat);
-  viewMesh.name = 'Rotate-view';
-  viewMesh.renderOrder = 30;
-  group.add(viewMesh);
-  rings.view = { mesh: viewMesh, mat: viewMat, base: COLOR.view };
-
-  // Free sphere and pivot dot
-  const freeMat = matOf(COLOR.free);
-  freeMat.opacity = 0.35;
-  const freeMesh = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), freeMat);
-  freeMesh.name = 'Rotate-free';
-  freeMesh.renderOrder = 31;
-  group.add(freeMesh);
-  const pivotMat = matOf(COLOR.pivot);
-  const pivotMesh = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), pivotMat);
-  pivotMesh.name = 'Rotate-pivot';
-  pivotMesh.renderOrder = 32;
-  group.add(pivotMesh);
-  const parts = { free: { mesh: freeMesh, mat: freeMat, base: COLOR.free, baseOpacity: 0.35 }, pivot: { mesh: pivotMesh, mat: pivotMat, base: COLOR.pivot, baseOpacity: style.opacity } };
-
-  function setColours() {
-    for (const [id, p] of Object.entries({ ...rings, ...parts })) {
-      const isActive = activeId === id;
-      p.mat.color.setHex(isActive ? ACTIVE : p.base);
-      p.mat.opacity = isActive ? 0.9 : (p.baseOpacity ?? style.opacity);
-      p.mesh.visible = activeId == null || isActive;
-    }
-    if (activeId === 'free') freeMat.opacity = 0.6;
+    parts[id] = { mesh, mat, base: COLOR[id] };
   }
 
-  // Yellow arc from the drag's start angle, plus the white dot where the finger is on the ring.
-  function setArc(id, start, swept) {
-    if (arcMesh) {
-      group.remove(arcMesh);
-      arcMesh.geometry.dispose();
-      arcMesh.material.dispose();
-      arcMesh = null;
+  let cur = null;          // last frame: { center, worldPerPx, camRight, camUp, toward }
+  let activeId = null;     // part being dragged by this gizmo
+  let busy = false;        // a part of the move gizmo is being dragged
+  let arcMesh = null;      // yellow arc drawn during a drag
+
+  function basisFor(id, frame) {
+    if (id === 'view' || id === 'scale') return { e1: frame.camRight, e2: frame.camUp, axis: frame.toward };
+    return { e1: BASIS[id].e1, e2: BASIS[id].e2, axis: AXIS[id] };
+  }
+
+  function refreshColours() {
+    const engaged = activeId != null || busy;
+    for (const id of RING_IDS) {
+      const p = parts[id];
+      const isActive = id === activeId;
+      let opacity = style.opacity;
+      if (cur && !isActive) {
+        // An arc facing the viewer (its axis points at us) fades a little, but stays visible.
+        const facing = Math.abs(dot(basisFor(id, cur).axis, cur.toward));
+        opacity *= 1 - 0.4 * facing;
+      }
+      if (engaged && !isActive) opacity = DIMMED_OPACITY;
+      p.mat.color.setHex(isActive ? ACTIVE_COLOR : p.base);
+      p.mat.opacity = opacity;
     }
-    if (!id || id === 'free' || id === 'pivot' || !rings[id]) return;
-    const r = id === 'view' ? OUTER_RADIUS : 1;
-    const thetaStart = swept >= 0 ? start : start + swept;
-    const thetaLength = Math.min(Math.abs(swept), Math.PI * 2);
-    const geo = new THREE.RingGeometry(r - 0.03 * style.thickness * 1.6, r, Math.max(8, Math.round(SAMPLES * (thetaLength / (Math.PI * 2)) + 8)), 1, thetaStart, Math.max(thetaLength, 1e-4));
-    const mat = new THREE.MeshBasicMaterial({ color: ACTIVE, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide });
+  }
+
+  function clearArc() {
+    if (!arcMesh) return;
+    group.remove(arcMesh);
+    arcMesh.geometry.dispose();
+    arcMesh.material.dispose();
+    arcMesh = null;
+  }
+
+  // Yellow arc from `start` through `swept` radians, drawn in the ring's own plane.
+  function drawArc(id, start, swept) {
+    clearArc();
+    if (!cur || Math.abs(swept) < 1e-6) return;
+    const n = Math.max(8, Math.ceil((Math.abs(swept) / (Math.PI * 2)) * ARC_SEGMENTS));
+    const pts = [];
+    for (let i = 0; i <= n; i++) {
+      const t = start + (swept * i) / n;
+      pts.push(new THREE.Vector3(Math.cos(t) * RADIUS[id], Math.sin(t) * RADIUS[id], 0));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const geo = new THREE.TubeGeometry(curve, n * 2, TUBE * 1.4, 6, false);
+    const mat = new THREE.MeshBasicMaterial({ color: ACTIVE_COLOR, transparent: true, opacity: 0.95, depthTest: false });
     arcMesh = new THREE.Mesh(geo, mat);
     arcMesh.renderOrder = 33;
-    const b = id === 'view' ? { e1: camRight, e2: camUp, axis: toward } : { e1: BASIS[id].e1, e2: BASIS[id].e2, axis: AXIS[id] };
+    const b = basisFor(id, cur);
     arcMesh.quaternion.setFromRotationMatrix(basisMatrix(b.e1, b.e2, b.axis));
+    arcMesh.scale.setScalar(1);
     group.add(arcMesh);
   }
 
-  function setTouchDot(id, angle) {
-    if (!touchDot) {
-      touchDot = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false }));
-      touchDot.renderOrder = 34;
-      group.add(touchDot);
-    }
-    if (!id) { touchDot.visible = false; return; }
-    const b = id === 'view' ? { e1: camRight, e2: camUp } : BASIS[id];
-    const r = id === 'view' ? OUTER_RADIUS : 1;
-    const p = add(scale(b.e1, r * Math.cos(angle)), scale(b.e2, r * Math.sin(angle)));
-    touchDot.position.set(...p);
-    touchDot.visible = true;
-  }
-
-  // Place the gizmo for the current frame. `frame` = { center, worldPerPx, camRight, camUp, toward }.
+  // `frame` = { center, worldPerPx, camRight, camUp, toward }. Called every frame and after edits.
   function show(frame) {
-    center = frame.center.slice();
-    unitsPerPx = frame.worldPerPx;
-    camRight = frame.camRight;
-    camUp = frame.camUp;
-    toward = frame.toward;
+    cur = frame;
     group.visible = true;
-    group.position.set(...center);
-    group.scale.setScalar(style.sizePx * unitsPerPx);
-    viewMesh.quaternion.setFromRotationMatrix(basisMatrix(camRight, camUp, toward));
-    setColours();
+    group.position.set(...frame.center);
+    group.scale.setScalar(style.sizePx * frame.worldPerPx);
+    for (const id of RING_IDS) {
+      const b = basisFor(id, frame);
+      parts[id].mesh.quaternion.setFromRotationMatrix(basisMatrix(b.e1, b.e2, b.axis));
+    }
+    refreshColours();
   }
 
   function hide() {
     group.visible = false;
     activeId = null;
-    setArc(null);
-    setTouchDot(null);
+    clearArc();
   }
 
   function setStyle(partial) {
     Object.assign(style, partial);
-    for (const p of [...Object.values(rings), ...Object.values(parts)]) p.mat.opacity = p.baseOpacity ?? style.opacity;
+    refreshColours();
   }
 
-  // Screen-space picking. Priority: pivot, then the centre, then the rings (closest one wins).
-  function pick(clientX, clientY, toScreen) {
-    if (!group.visible) return null;
-    const p = { x: clientX, y: clientY };
-    const S = style.sizePx * unitsPerPx;
-    const pivotS = toScreen(center);
-    if (Math.hypot(p.x - pivotS.x, p.y - pivotS.y) <= style.pivotHitPx) return 'pivot';
-    if (Math.hypot(p.x - pivotS.x, p.y - pivotS.y) <= style.freeHitPx) return 'free';
-    let best = null;
-    for (const k of ['x', 'y', 'z', 'view']) {
-      if (k !== 'view' && Math.abs(dot(AXIS[k], toward)) < EDGE_ON) continue;
-      const d = ringDistance(k, p, S, toScreen);
-      if (d <= style.hitPx && (!best || d < best.d)) best = { k, d };
-    }
-    return best ? best.k : null;
+  function setBusy(on) {
+    busy = !!on;
+    refreshColours();
   }
 
-  function ringDistance(k, p, S, toScreen) {
-    const b = k === 'view' ? { e1: camRight, e2: camUp } : BASIS[k];
-    const R = k === 'view' ? OUTER_RADIUS : 1;
+  // Screen distance from the pointer to a ring's outline (sampled).
+  function ringDistance(id, p, toScreen) {
+    const b = basisFor(id, cur);
+    const R = RADIUS[id] * style.sizePx * cur.worldPerPx;
     let best = Infinity;
     let prev = null;
-    for (let i = 0; i <= SAMPLES; i++) {
-      const t = (i / SAMPLES) * Math.PI * 2;
-      const world = add(center, scale(add(scale(b.e1, Math.cos(t)), scale(b.e2, Math.sin(t))), R * S));
+    for (let i = 0; i <= ARC_SEGMENTS; i++) {
+      const t = (i / ARC_SEGMENTS) * Math.PI * 2;
+      const world = add(cur.center, scale(add(scale(b.e1, Math.cos(t)), scale(b.e2, Math.sin(t))), R));
       const s = toScreen(world);
       if (prev) best = Math.min(best, distanceToSegment(p, prev, s));
       prev = s;
@@ -188,93 +169,83 @@ export function createRotateGizmo({ scene }) {
     return best;
   }
 
-  // Start a drag. `ray` is {origin, dir} arrays; `pointer` is {x, y} in client pixels.
-  function begin(id, ray, pointer) {
-    if (id === 'pivot') {
-      const hit = rayPlaneHit(ray.origin, ray.dir, center, toward);
-      if (!hit) return null;
-      activeId = id;
-      setColours();
-      return { id, c: center.slice(), last: hit };
+  // Screen-space pick. The closest outline within reach wins, so overlapping arcs are still easy to grab.
+  function pick(clientX, clientY, toScreen) {
+    if (!group.visible || !cur) return null;
+    const p = { x: clientX, y: clientY };
+    let best = null;
+    for (const id of RING_IDS) {
+      const d = ringDistance(id, p, toScreen);
+      if (d <= style.hitPx && (!best || d < best.d)) best = { id, d };
     }
-    if (id === 'free') {
+    return best ? best.id : null;
+  }
+
+  // Starts a drag on a part. `ray` = {origin, dir} arrays; `pointer` = {x, y}; `toScreen` maps world to client px.
+  function begin(id, ray, pointer, toScreen) {
+    if (!cur) return null;
+    if (id === 'scale') {
+      const c = toScreen(cur.center);
+      const d0 = Math.max(MIN_PX, Math.hypot(pointer.x - c.x, pointer.y - c.y));
       activeId = id;
-      setColours();
-      return { id, lastX: pointer.x, lastY: pointer.y };
+      refreshColours();
+      return { id, c, d0 };
     }
-    const b = id === 'view' ? { e1: camRight, e2: camUp, axis: toward } : { e1: BASIS[id].e1, e2: BASIS[id].e2, axis: AXIS[id] };
-    const hit = rayPlaneHit(ray.origin, ray.dir, center, b.axis);
+    const b = basisFor(id, cur);
+    const hit = rayPlaneHit(ray.origin, ray.dir, cur.center, b.axis);
     if (!hit) return null;
-    const v = sub(hit, center);
+    const v = sub(hit, cur.center);
     const angle = Math.atan2(dot(v, b.e2), dot(v, b.e1));
     activeId = id;
-    setColours();
-    setArc(id, angle, 0);
+    refreshColours();
+    drawArc(id, angle, 0);
     return { id, basis: b, start: angle, last: angle, swept: 0 };
   }
 
   // Returns what the drag did since the last update:
-  //   { kind: 'turn', rd }     rotate the bone by the world rotation rd (quaternion) about its pivot
-  //   { kind: 'pivot', delta } move the pivot by a world delta; the bone does not move
+  //   { kind: 'turn', rd }     turn the bone by the world rotation rd (about its pivot)
+  //   { kind: 'scale', factor } scale the bone about its middle by factor (1 = unchanged)
   //   null                     nothing changed
   function update(session, ray, clientX, clientY) {
-    if (!session) return null;
-    if (session.id === 'pivot') {
-      const hit = rayPlaneHit(ray.origin, ray.dir, session.c, toward);
-      if (!hit) return null;
-      const delta = sub(hit, session.last);
-      session.last = hit;
-      session.c = add(session.c, delta);
-      center = session.c.slice();
-      return { kind: 'pivot', delta };
-    }
-    if (session.id === 'free') {
-      const dx = clientX - session.lastX;
-      const dy = clientY - session.lastY;
-      session.lastX = clientX;
-      session.lastY = clientY;
-      if (dx === 0 && dy === 0) return null;
-      return { kind: 'turn', rd: freeTurn(dx, dy, camRight, camUp) };
+    if (!session || !cur) return null;
+    if (session.id === 'scale') {
+      const d = Math.hypot(clientX - session.c.x, clientY - session.c.y);
+      const factor = Math.min(MAX_SCALE, Math.max(MIN_SCALE, d / session.d0));
+      return { kind: 'scale', factor };
     }
     const { basis: b } = session;
-    const hit = rayPlaneHit(ray.origin, ray.dir, center, b.axis);
+    const hit = rayPlaneHit(ray.origin, ray.dir, cur.center, b.axis);
     if (!hit) return null;
-    const v = sub(hit, center);
+    const v = sub(hit, cur.center);
     const angle = Math.atan2(dot(v, b.e2), dot(v, b.e1));
     let d = angle - session.last;
     if (d > Math.PI) d -= Math.PI * 2;
     if (d < -Math.PI) d += Math.PI * 2;
     session.last = angle;
     session.swept += d;
-    setArc(session.id, session.start, session.swept);
-    setTouchDot(session.id, angle);
+    drawArc(session.id, session.start, session.swept);
     if (Math.abs(d) < 1e-12) return null;
     return { kind: 'turn', rd: axisTurn(b.axis, d) };
   }
 
   function end() {
     activeId = null;
-    setArc(null);
-    setTouchDot(null);
-    setColours();
+    clearArc();
+    refreshColours();
   }
 
   function dispose() {
     scene.remove(group);
-    for (const p of [...Object.values(rings), ...Object.values(parts)]) {
-      p.mesh.geometry.dispose();
-      p.mat.dispose();
+    for (const id of RING_IDS) {
+      torusGeo[id].dispose();
+      parts[id].mat.dispose();
     }
-    viewMesh.geometry.dispose();
-    freeMesh.geometry.dispose();
-    pivotMesh.geometry.dispose();
-    if (arcMesh) { arcMesh.geometry.dispose(); arcMesh.material.dispose(); }
-    if (touchDot) { touchDot.geometry.dispose(); touchDot.material.dispose(); }
-    viewMat.dispose();
+    coneGeo.dispose();
+    clearArc();
   }
 
   return {
-    show, hide, setStyle, pick, begin, update, end, dispose,
+    show, hide, setStyle, setBusy, pick, begin, update, end, dispose,
     get style() { return style; },
     get visible() { return group.visible; }
   };

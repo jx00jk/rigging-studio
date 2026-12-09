@@ -20,7 +20,10 @@ export function boneFrames(armature, solved, boneId) {
   const parentPosed = parent ? solved.get(parent.id).matrix : identity();
   const A = mmul(parentPosed, local);
   const M = poseTransform(bone);
-  return { bone, A, M, W: mmul(A, M), pivotLocal: bone.pivot || [0, 0, 0] };
+  // Default rotation centre: the middle of the bone (rest-frame y runs along the bone).
+  // A stored pivot, if any, overrides it.
+  const length = Math.hypot(bone.tail[0] - bone.head[0], bone.tail[1] - bone.head[1], bone.tail[2] - bone.head[2]);
+  return { bone, A, M, W: mmul(A, M), pivotLocal: bone.pivot || [0, length / 2, 0] };
 }
 
 // World position of the pivot in the current pose.

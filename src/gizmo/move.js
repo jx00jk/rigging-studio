@@ -18,7 +18,8 @@ export const PLANES = {
   yz: { u: 'y', v: 'z', n: 'x' },
   zx: { u: 'z', v: 'x', n: 'y' }
 };
-const COLOR = { x: 0xe0555a, y: 0x5cc96a, z: 0x5a8ff0, free: 0xf2f2f2 };
+const COLOR = { x: 0xe0555a, y: 0x5cc96a, z: 0x5a8ff0, free: 0x9c6b4b };  // free disk is brown, as in Nomad
+const FREE_OPACITY = 0.55;
 const ACTIVE_COLOR = 0xffd23f;   // the handle being dragged turns yellow, as in Nomad
 const DIMMED_OPACITY = 0.2;       // other handles fade while one is dragged
 
@@ -45,7 +46,7 @@ export function createMoveGizmo({ scene }) {
   const shaftGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.8, 8);
   const tipGeo = new THREE.ConeGeometry(0.075, 0.2, 10);
   const planeGeo = new THREE.PlaneGeometry(PLANE_SIZE, PLANE_SIZE);
-  const freeGeo = new THREE.SphereGeometry(0.1, 14, 10);
+  const freeGeo = new THREE.SphereGeometry(0.2, 18, 12);
 
   const handles = {};   // id -> { object, mats: [material...], base: colour }
 
@@ -93,6 +94,7 @@ export function createMoveGizmo({ scene }) {
   let origin = [0, 0, 0];
   let unitsPerPx = 0;      // world units per screen pixel at the gizmo's origin
   let activeId = null;
+  let busy = false;        // a part of the other gizmo is being dragged
 
   // Position the gizmo at `point` and size it so it stays `style.sizePx` on screen.
   function show(point, worldPerPx) {
@@ -118,18 +120,27 @@ export function createMoveGizmo({ scene }) {
 
   function setStyle(partial) {
     Object.assign(style, partial);
-    for (const h of Object.values(handles)) for (const m of h.mats) m.opacity = style.opacity;
+    refreshColours();
   }
 
+  // Colours: the part being dragged turns yellow; while anything is engaged, the rest fade.
   function refreshColours() {
+    const engaged = activeId != null || busy;
     for (const [id, h] of Object.entries(handles)) {
-      const colour = activeId == null ? h.base : (id === activeId ? ACTIVE_COLOR : h.base);
-      const opacity = activeId == null || id === activeId ? style.opacity : DIMMED_OPACITY;
+      const isActive = id === activeId;
+      const idle = id === 'free' ? FREE_OPACITY : style.opacity;
+      const opacity = engaged && !isActive ? DIMMED_OPACITY : idle;
       for (const m of h.mats) {
-        m.color.setHex(colour);
+        m.color.setHex(isActive ? ACTIVE_COLOR : h.base);
         m.opacity = opacity;
       }
     }
+  }
+
+  // The rotate gizmo calls this while one of its parts is dragged, so these handles fade.
+  function setBusy(on) {
+    busy = !!on;
+    refreshColours();
   }
 
   // Pick the handle under the pointer. `toScreen(worldPoint)` returns {x, y} in client pixels.
@@ -215,6 +226,6 @@ export function createMoveGizmo({ scene }) {
     for (const h of Object.values(handles)) for (const m of h.mats) m.dispose();
   }
 
-  return { show, hide, setStyle, pick, begin, update, end, dispose, get style() { return style; }, get visible() { return group.visible; } };
+  return { show, hide, setStyle, setBusy, pick, begin, update, end, dispose, get style() { return style; }, get visible() { return group.visible; } };
 }
 

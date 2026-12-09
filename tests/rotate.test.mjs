@@ -29,6 +29,7 @@ test('euler and quaternion helpers agree', () => {
 
 test('turning about the head keeps the head fixed and moves the tail', () => {
   const { store, armId, upper } = rig();
+  store.setPivot(armId, upper, [0, 0, 0]);   // this test is about turning at the joint (the head)
   const arm = armOf(store);
   const before = solveArmature(arm).get(upper).posed;
   const pose = turnedPose(arm, upper, axisTurn([0, 0, 1], Math.PI / 2));
@@ -72,6 +73,7 @@ test('moving the pivot does not move the bone, and the pivot follows the drag', 
 
 test('turning a parent carries its child, and the child keeps its own pose', () => {
   const { store, armId, upper, lower } = rig();
+  store.setPivot(armId, lower, [0, 0, 0]);   // the child turns at its joint, so it stays attached to the parent
   store.setPoseTransform(armId, lower, turnedPose(armOf(store), lower, axisTurn([0, 0, 1], 0.5)));
   const lowerTail0 = solveArmature(armOf(store)).get(lower).posed.tail;
   store.setPoseTransform(armId, upper, turnedPose(armOf(store), upper, axisTurn([0, 0, 1], 0.3)));

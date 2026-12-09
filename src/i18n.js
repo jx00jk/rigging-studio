@@ -152,14 +152,14 @@ Object.assign(STRINGS.ar, {
     rotate: 'تدوير (15°)',
     poseTitle: 'الوضعية (درجات)',
     resetPose: 'إعادة الوضعية',
-    pivotReset: 'إعادة المحور إلى المفصل',
+    showPoseNumbers: 'الحقول الرقمية للوضعية',
     showLabels: 'أسماء العظام',
     showAxes: 'المحاور',
     info: { world: 'عالمي', local: 'محلي (بالنسبة للأب)' },
     hint: {
-      object: 'اضغط «عرض» للتبديل إلى «تحرير» أو «وضعية»',
-      edit: 'اسحب جسم العظمة لتحريكها، أو اسحب طرفيها لتغيير شكلها. أو استخدم الأزرار بالأسفل.',
-      pose: 'اسحب العظمة بإصبعك لتدويرها، أو حرّك المنزلقات في اللوحة'
+      object: 'اضغط «عرض» للتبديل إلى «تحرير»',
+      edit: 'اضغط جسم العظمة لتظهر الأداة: الأسهم للنقل، والأقواس للتدوير، والبرتقالية للتكبير. طرفا العظمة يغيّران شكلها.',
+      pose: 'اضغط جسم العظمة لتظهر الأداة'
     },
     status: {
       pickHead: 'اضغط على سطح المجسم لتحديد نقطة بداية العظمة',
@@ -184,7 +184,6 @@ Object.assign(STRINGS.ar, {
     boneDeleted: 'تم حذف العظمة',
     confirmDeleteRec: 'حذف هذه العظمة وكل فروعها؟',
     poseReset: 'أُعيدت الوضعية إلى الوضع الأصلي',
-    pivotDone: 'أُعيد المحور إلى المفصل'
   }
 });
 
@@ -215,14 +214,14 @@ Object.assign(STRINGS.en, {
     rotate: 'Rotate (15°)',
     poseTitle: 'Pose (degrees)',
     resetPose: 'Reset pose',
-    pivotReset: 'Reset pivot to joint',
+    showPoseNumbers: 'Numeric pose fields',
     showLabels: 'Bone names',
     showAxes: 'Axes',
     info: { world: 'World', local: 'Local (to parent)' },
     hint: {
-      object: 'Tap “View” to switch to “Edit” or “Pose”',
-      edit: 'Drag a bone to move it, or drag its ends to reshape it. Buttons are below.',
-      pose: 'Drag a bone with one finger to rotate it, or use the sliders in the panel'
+      object: 'Tap “View” to switch to “Edit”',
+      edit: 'Tap the bone body to show the gizmo: arrows move, arcs rotate, orange ring scales. The ends reshape the bone.',
+      pose: 'Tap the bone body to show the gizmo'
     },
     status: {
       pickHead: 'Tap the model surface to set the bone start',
@@ -247,7 +246,6 @@ Object.assign(STRINGS.en, {
     boneDeleted: 'Bone deleted',
     confirmDeleteRec: 'Delete this bone and all its children?',
     poseReset: 'Pose reset to rest position',
-    pivotDone: 'Pivot reset to joint'
   }
 });
 

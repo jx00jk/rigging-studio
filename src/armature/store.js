@@ -421,6 +421,28 @@ export function createArmatureStore(initial = null) {
       }, gesture);
     },
 
+    // Scales a bone about its middle, in length and thickness together (Nomad's outer ring).
+    // head0/tail0 are the points at the start of the drag, so every step applies to the same shape.
+    // Children connected at this bone's tail follow the new tail.
+    scaleBone(armId, boneId, { head0, tail0, factor }, gesture = null) {
+      if (!Number.isFinite(factor) || factor <= 0) throw new ArmatureError('badScale', 'scale factor must be positive');
+      commit((s) => {
+        const arm = findArmature(s, armId);
+        const bone = findBone(arm, boneId);
+        const oldTail = bone.tail.slice();
+        const mid = [0, 1, 2].map((i) => (head0[i] + tail0[i]) / 2);
+        const head = mid.map((m, i) => m + (head0[i] - m) * factor);
+        const tail = mid.map((m, i) => m + (tail0[i] - m) * factor);
+        const length = Math.hypot(tail[0] - head[0], tail[1] - head[1], tail[2] - head[2]);
+        if (!(length >= MIN_BONE_LENGTH)) throw new ArmatureError('zeroLength', 'bone would be too short');
+        for (const child of arm.bones) {
+          if (child.parent === boneId && sameSpot(child.head, oldTail)) child.head = tail.slice();
+        }
+        bone.head = head;
+        bone.tail = tail;
+      }, gesture);
+    },
+
     // Ends the current drag so the next gesture starts a new undo step.
     endGesture() {
       gestureKey = null;

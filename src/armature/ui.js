@@ -44,7 +44,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     poseY: $('poseY'),
     poseZ: $('poseZ'),
     resetPoseBtn: $('resetPoseBtn'),
-    resetPivotBtn: $('resetPivotBtn'),
+    showPoseNumbers: $('showPoseNumbers'),
     showLabels: $('showLabels'),
     showAxes: $('showAxes')
   };
@@ -203,7 +203,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
       el.info.textContent =
         `${t('arm.info.world')}: H(${solved.world.head.map(fmt).join(', ')}) T(${solved.world.tail.map(fmt).join(', ')})\n` +
         `${t('arm.info.local')}: H(${solved.local.head.map(fmt).join(', ')}) T(${solved.local.tail.map(fmt).join(', ')})`;
-      if (mode === 'pose') {
+      if (el.showPoseNumbers.checked) {
         const p = activeBone.pose || [0, 0, 0];
         el.poseX.value = p[0];
         el.poseY.value = p[1];
@@ -211,14 +211,14 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
       }
     }
     el.editSection.hidden = mode !== 'edit' || !activeBone;
-    el.poseSection.hidden = mode !== 'pose' || !activeBone;
+    el.poseSection.hidden = mode !== 'edit' || !activeBone || !el.showPoseNumbers.checked;
 
     // view
     view.remember(state);
     view.sync(state, {
       armatureId: armId,
       selectedIds: selection.boneIds,
-      usePose: mode === 'pose'
+      usePose: true   // rotations happen in edit mode now, so the overlay always shows the posed bones
     });
     view.setShowLabels(el.showLabels.checked);
     view.setShowAxes(el.showAxes.checked);
@@ -316,7 +316,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
 
   // ---------- buttons ----------
 
-  const MODES = ['object', 'edit', 'pose'];
+  const MODES = ['object', 'edit'];
   el.modeBtn.addEventListener('click', () => {
     if (placing) placing = null;
     const next = MODES[(MODES.indexOf(store.getMode()) + 1) % MODES.length];
@@ -472,11 +472,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     if (armId) attempt(() => store.resetPose(armId), t('arm.poseReset'));
   });
 
-  // Pivot reset: puts the rotation centre back on the joint. The bone itself does not move.
-  el.resetPivotBtn.addEventListener('click', () => {
-    const r = activeBoneRef();
-    if (r) attempt(() => store.resetPivot(r.armId, r.boneId), t('arm.pivotDone'));
-  });
+  el.showPoseNumbers.addEventListener('change', render);
 
   el.showLabels.addEventListener('change', render);
   el.showAxes.addEventListener('change', render);
