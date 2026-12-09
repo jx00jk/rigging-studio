@@ -8,7 +8,7 @@ import { createProjectStore } from './project.js';
 import { baseName, formatBytes } from './fileTypes.js';
 import { getRigSystems } from './rig/registry.js';
 import { createArmatureStore } from './armature/store.js';
-import { buildProjectPayload, parseProjectPayload, ProjectFileError, safeFileBase } from './projectio.js';
+import { buildProjectPayload, parseProjectPayload, readEmbeddedProject, ProjectFileError, safeFileBase } from './projectio.js';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -289,10 +289,16 @@ async function exportProject() {
   }
 }
 
-async function importProject(file) {
+function showProjectError(err) {
+  console.error(err);
+  const msg = err instanceof ProjectFileError ? t('projErr_' + err.code) : errorMessage(err);
+  toast(msg, { error: true, ms: 5000 });
+}
+
+// Creates a project from a model file plus its armatures and skin, then opens it.
+async function runProjectImport(data) {
   toast(t('loading'), { ms: 60000 });
   try {
-    const data = parseProjectPayload(await file.text());
     const modelFile = new File([data.modelBytes], data.fileName || 'model', { type: data.fileType || '' });
     const meta = await store.create({
       name: data.name || baseName(modelFile.name),
@@ -306,15 +312,38 @@ async function importProject(file) {
     if (current?.id !== meta.id) throw new Error(t('projImportFailed'));
     toast(t('projImported'));
   } catch (err) {
-    console.error(err);
-    const msg = err instanceof ProjectFileError ? t('projErr_' + err.code) : errorMessage(err);
-    toast(msg, { error: true, ms: 5000 });
+    showProjectError(err);
   }
+}
+
+async function importProject(file) {
+  let data;
+  try {
+    data = parseProjectPayload(await file.text());
+  } catch (err) {
+    showProjectError(err);
+    return;
+  }
+  await runProjectImport({ ...data, name: data.name, cameraState: data.cameraState });
 }
 
 // ---------- open / import / close ----------
 
 async function importFile(file) {
+  if (/\.rigproj$/i.test(file.name)) return importProject(file);
+  // A GLB exported by this app carries its bones and weights: open it as a project.
+  if (/\.glb$/i.test(file.name)) {
+    let embedded = null;
+    try {
+      embedded = readEmbeddedProject(new Uint8Array(await file.arrayBuffer()));
+    } catch (err) {
+      showProjectError(err);
+      return;
+    }
+    if (embedded) {
+      return runProjectImport({ ...embedded, name: baseName(file.name), fileName: file.name, fileType: file.type, cameraState: null });
+    }
+  }
   toast(t('loading'), { ms: 60000 });
   try {
     await ensureEngine();

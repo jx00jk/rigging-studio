@@ -2,6 +2,8 @@
 // Every button calls a real operation in runtime.js. Painting is a separate mode: while it is
 // on, one-finger strokes paint weights and bone dragging is disabled.
 
+import { embedProject } from '../projectio.js';
+
 const $ = (id) => document.getElementById(id);
 
 export function mountSkinUI({ viewport, store, runtime, container, t, toast, flags, scheduleSave }) {
@@ -121,7 +123,9 @@ export function mountSkinUI({ viewport, store, runtime, container, t, toast, fla
   el.export.addEventListener('click', async () => {
     try {
       const buf = await runtime.exportGLB(armId());
-      const blob = new Blob([buf], { type: 'model/gltf-binary' });
+      // The GLB also carries the bones, poses and weights, so it can be imported back for editing.
+      const bytes = embedProject(new Uint8Array(buf), { armatures: store.getState(), skin: runtime.serialize() });
+      const blob = new Blob([bytes], { type: 'model/gltf-binary' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;

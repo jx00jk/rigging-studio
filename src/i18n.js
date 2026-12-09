@@ -337,6 +337,7 @@ Object.assign(STRINGS.ar, {
   projErr_notProject: 'هذا الملف ليس مشروع Rigging Studio',
   projErr_newerVersion: 'صيغة المشروع أحدث من هذا الإصدار من التطبيق',
   projErr_noModel: 'ملف المشروع لا يحتوي على نموذج',
+  projErr_notGlb: 'تعذر حفظ البيانات داخل هذا الملف',
   projImportFailed: 'تعذر استيراد المشروع'
 });
 Object.assign(STRINGS.en, {
@@ -349,5 +350,6 @@ Object.assign(STRINGS.en, {
   projErr_notProject: 'This is not a Rigging Studio project file',
   projErr_newerVersion: 'This project was made by a newer version of the app',
   projErr_noModel: 'The project file contains no model',
+  projErr_notGlb: 'Could not embed the project data in this file',
   projImportFailed: 'Could not import the project'
 });

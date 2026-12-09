@@ -46,3 +46,33 @@ test('safeFileBase keeps letters (including Arabic) and strips unsafe characters
   assert.equal(safeFileBase('   '), 'project');
   assert.equal(safeFileBase(undefined), 'project');
 });
+
+import { readGLB, writeGLB, embedProject, readEmbeddedProject } from '../src/projectio.js';
+
+test('writeGLB / readGLB round-trip JSON and binary chunk', () => {
+  const bin = new Uint8Array([1, 2, 3, 4, 5]);
+  const glb = writeGLB({ asset: { version: '2.0' }, note: 'x' }, bin);
+  assert.equal(glb.byteLength % 4, 0);
+  const back = readGLB(glb);
+  assert.deepEqual(back.json, { asset: { version: '2.0' }, note: 'x' });
+  assert.deepEqual(back.bin.subarray(0, 5), bin);
+});
+
+test('embedProject stores armatures and skin; readEmbeddedProject returns them', () => {
+  const plain = writeGLB({ asset: { version: '2.0' } }, new Uint8Array(8));
+  const armatures = { version: 1, nextId: 2, activeArmatureId: 'a1', armatures: [] };
+  const skin = { version: 1, meshes: {} };
+  const withProject = embedProject(plain, { armatures, skin });
+  const found = readEmbeddedProject(withProject);
+  assert.deepEqual(found.armatures, armatures);
+  assert.deepEqual(found.skin, skin);
+  assert.equal(readGLB(withProject).json.asset.version, '2.0');
+  assert.equal(readEmbeddedProject(plain), null);
+});
+
+test('non-GLB bytes are rejected or ignored', () => {
+  const junk = new TextEncoder().encode('{"format":"rigging-studio-project"}');
+  assert.equal(readGLB(junk), null);
+  assert.equal(readEmbeddedProject(junk), null);
+  assert.throws(() => embedProject(junk, {}), (e) => e.code === 'notGlb');
+});
