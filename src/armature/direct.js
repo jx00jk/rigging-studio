@@ -8,12 +8,17 @@
 // easy to hit with a finger. Each drag is one undo step (store gesture key).
 
 import * as THREE from 'three';
-import { vsub, vadd, vscale, vlen } from './math.js';
+import { vsub, vadd, vscale, vlen, qFromTo, qrotate } from './math.js';
+import { solveArmature } from './skeleton.js';
 
 const HANDLE_PX = 26;   // hit radius around a handle, in CSS pixels
 const BODY_PX = 22;     // hit distance from the bone's centre line
 const HANDLE_RADIUS_PX = 9;   // drawn handle radius on screen
 const POSE_DEG_PER_PX = 0.5;  // pose-mode rotation speed
+const RING_PX = 70;           // rotation ring radius on screen
+const RING_HIT_PX = 16;       // touch distance that grabs a ring
+const RING_SAMPLES = 96;
+const RING_COLORS = [0xe0555a, 0x5cc96a, 0x5a8ff0];  // X red, Y green, Z blue, as in Blender/Nomad
 
 export function createDirectManipulation({ viewport, store, container, shouldHandle = () => true, onSelect }) {
   const camera = viewport.camera;
@@ -33,6 +38,92 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     m.renderOrder = 30;
     m.visible = false;
     handleGroup.add(m);
+  }
+
+  // ---------- rotation rings (pose mode) ----------
+  // Three rings around the selected bone's joint, one per pose axis (X, Y, Z of the bone's rest frame).
+  // Dragging a ring turns the bone around that axis only, like a gizmo.
+  const ringGroup = new THREE.Group();
+  ringGroup.name = 'PoseRings';
+  scene.add(ringGroup);
+  const ringGeo = new THREE.TorusGeometry(1, 0.04, 8, 96);
+  const rings = [0, 1, 2].map((k) => {
+    const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: RING_COLORS[k], depthTest: false, transparent: true, opacity: 0.9 }));
+    m.name = `PoseRing-${k}`;
+    m.renderOrder = 29;
+    m.visible = false;
+    ringGroup.add(m);
+    return m;
+  });
+
+  // Axis k of the pose rotation, in world space: parent's posed rotation * bone's rest rotation.
+  function poseAxes(arm, bone) {
+    const solved = solveArmature(arm);
+    const me = solved.get(bone.id);
+    const parentQ = bone.parent != null && solved.get(bone.parent)
+      ? quatOf(solved.get(bone.parent).matrix)
+      : [0, 0, 0, 1];
+    const dir = vsub(me.local.tail, me.local.head);
+    const restQ = qFromTo([0, 1, 0], dir.some((v) => v !== 0) ? dir : [0, 1, 0]);
+    const base = (v) => qrotate(parentQ, qrotate(restQ, v));
+    return [base([1, 0, 0]), base([0, 1, 0]), base([0, 0, 1])];
+  }
+
+  function quatOf(matrix) {
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().fromArray(matrix));
+    return [q.x, q.y, q.z, q.w];
+  }
+
+  // Two unit vectors spanning the ring's plane, right-handed with the axis: (e1 x e2 = axis).
+  function ringBasis(axis) {
+    const a = new THREE.Vector3(...axis).normalize();
+    const ref = Math.abs(a.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    const e1 = new THREE.Vector3().crossVectors(ref, a).normalize();
+    const e2 = new THREE.Vector3().crossVectors(a, e1);
+    return { a, e1, e2 };
+  }
+
+  function poseTarget() {
+    if (store.getMode() !== 'pose') return null;
+    const sel = store.getSelection();
+    if (!sel.armatureId || !sel.activeBoneId) return null;
+    const arm = store.getState().armatures.find((a) => a.id === sel.armatureId);
+    const bone = arm?.bones.find((b) => b.id === sel.activeBoneId);
+    return bone ? { arm, bone } : null;
+  }
+
+  function placeRings() {
+    const target = poseTarget();
+    if (!target) {
+      for (const r of rings) r.visible = false;
+      return;
+    }
+    const { arm, bone } = target;
+    const axes = poseAxes(arm, bone);
+    const radius = RING_PX * worldPerPixel(bone.head);
+    rings.forEach((ring, k) => {
+      const { a } = ringBasis(axes[k]);
+      ring.visible = true;
+      ring.position.set(...bone.head);
+      ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), a);
+      ring.scale.setScalar(radius);
+    });
+  }
+
+  // Screen-space distance from the pointer to ring k (sampled outline).
+  function ringDistance(k, clientX, clientY, target) {
+    const axes = poseAxes(target.arm, target.bone);
+    const { a, e1, e2 } = ringBasis(axes[k]);
+    const r = RING_PX * worldPerPixel(target.bone.head);
+    const c = new THREE.Vector3(...target.bone.head);
+    let best = Infinity;
+    for (let i = 0; i < RING_SAMPLES; i++) {
+      const t = (i / RING_SAMPLES) * Math.PI * 2;
+      const p = c.clone().addScaledVector(e1, Math.cos(t) * r).addScaledVector(e2, Math.sin(t) * r);
+      const s = toScreen([p.x, p.y, p.z]);
+      best = Math.min(best, Math.hypot(clientX - s.x, clientY - s.y));
+    }
+    return best;
   }
 
   let drag = null;       // active gesture
@@ -73,6 +164,14 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
 
   // Keep handles a constant size on screen as the camera moves.
   const unsubFrame = viewport.onFrame(() => {
+    const ringTarget = poseTarget();
+    if (ringTarget) {
+      const r = RING_PX * worldPerPixel(ringTarget.bone.head);
+      for (const ring of rings) {
+        ring.position.set(...ringTarget.bone.head);
+        ring.scale.setScalar(r);
+      }
+    }
     if (headMesh.visible) {
       const target = handleTarget();
       if (target) {
@@ -82,8 +181,9 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       }
     }
   });
-  const unsubStore = store.subscribe(() => placeHandles());
+  const unsubStore = store.subscribe(() => { placeHandles(); placeRings(); });
   placeHandles();
+  placeRings();
 
   // ---------- screen-space picking ----------
 
@@ -102,6 +202,15 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
 
   // Returns { kind: 'handle', end: 'head'|'tail', armId, boneId } | { kind: 'body', ... } | null
   function hitTest(clientX, clientY) {
+    const pose = poseTarget();
+    if (pose) {
+      let best = null;
+      for (let k = 0; k < 3; k++) {
+        const d = ringDistance(k, clientX, clientY, pose);
+        if (d <= RING_HIT_PX && (!best || d < best.d)) best = { d, k };
+      }
+      if (best) return { kind: 'ring', axis: best.k, armId: pose.arm.id, boneId: pose.bone.id };
+    }
     const target = handleTarget();
     if (target) {
       const { arm, bone } = target;
@@ -143,11 +252,23 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     return ray.ray.intersectPlane(plane, out) ? [out.x, out.y, out.z] : null;
   }
 
+  // Angle of the pointer's ray hit around a ring's centre, measured in the ring's plane.
+  function ringAngle(clientX, clientY, center, basis) {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndcOf(clientX, clientY), camera);
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(basis.a, new THREE.Vector3(...center));
+    const hit = new THREE.Vector3();
+    if (!ray.ray.intersectPlane(plane, hit)) return null;
+    const v = hit.sub(new THREE.Vector3(...center));
+    return Math.atan2(v.dot(basis.e2), v.dot(basis.e1));
+  }
+
   function startDrag(hit, e) {
     const mode = store.getMode();
     // Object mode: never intercept, so the camera and tap-to-select keep working.
     if (mode === 'object') return false;
     if (hit.kind === 'handle' && mode !== 'edit') return false;
+    if (hit.kind === 'ring' && mode !== 'pose') return false;
 
     const sel = store.getSelection();
     if (sel.activeBoneId !== hit.boneId || sel.armatureId !== hit.armId) {
@@ -156,7 +277,14 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     const arm = store.getState().armatures.find((a) => a.id === hit.armId);
     const bone = arm.bones.find((b) => b.id === hit.boneId);
 
-    if (hit.kind === 'handle') {
+    if (hit.kind === 'ring') {
+      const axis = poseAxes(arm, bone)[hit.axis];
+      const basis = ringBasis(axis);
+      const center = bone.head.slice();
+      const start = ringAngle(e.clientX, e.clientY, center, basis);
+      if (start === null) return false;
+      drag = { kind: 'ring', armId: hit.armId, boneId: hit.boneId, axis: hit.axis, basis, center, lastAngle: start, gesture: `drag-${++gestureSeq}` };
+    } else if (hit.kind === 'handle') {
       const origin = bone[hit.end];
       drag = { kind: 'endpoint', end: hit.end, armId: hit.armId, boneId: hit.boneId, origin, last: origin, gesture: `drag-${++gestureSeq}` };
     } else if (mode === 'edit') {
@@ -185,6 +313,17 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
         const delta = vsub(p, drag.last);
         drag.last = p;
         if (vlen(delta) > 0) store.moveBone(drag.armId, drag.boneId, delta, drag.gesture);
+      } else if (drag.kind === 'ring') {
+        const angle = ringAngle(e.clientX, e.clientY, drag.center, drag.basis);
+        if (angle === null) return;
+        let delta = angle - drag.lastAngle;
+        if (delta > Math.PI) delta -= Math.PI * 2;
+        if (delta < -Math.PI) delta += Math.PI * 2;
+        drag.lastAngle = angle;
+        const bone = store.getState().armatures.find((a) => a.id === drag.armId).bones.find((b) => b.id === drag.boneId);
+        const next = (bone.pose || [0, 0, 0]).slice();
+        next[drag.axis] += (delta * 180) / Math.PI;
+        store.setPose(drag.armId, drag.boneId, next, drag.gesture);
       } else if (drag.kind === 'rotate') {
         const dx = e.clientX - drag.lastX;
         const dy = e.clientY - drag.lastY;
@@ -263,6 +402,9 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       unsubFrame();
       unsubStore();
       endDrag();
+      scene.remove(ringGroup);
+      ringGeo.dispose();
+      for (const r of rings) r.material.dispose();
       scene.remove(handleGroup);
       handleGeo.dispose();
       handleMat.head.dispose();
