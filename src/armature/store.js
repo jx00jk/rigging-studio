@@ -2,8 +2,8 @@
 // Every mutation goes through commit(), which validates the result, records
 // undo history, and notifies listeners. Selection and mode are not undoable.
 
-import { MIN_BONE_LENGTH, boneLength, boneDirection } from './skeleton.js';
-import { qFromEulerDeg as qFromEulerDegLocal, qrotate as qrotateLocal } from './math.js';
+import { MIN_BONE_LENGTH, boneLength, boneDirection, restFrame, poseQuat } from './skeleton.js';
+import { qFromEulerDeg as qFromEulerDegLocal, qrotate as qrotateLocal, eulerDegFromQuat, qnorm, qFromMatrix, compose, mmul, rigidInverse, transformPoint } from './math.js';
 
 const HISTORY_LIMIT = 100;
 export const STATE_VERSION = 1;
@@ -77,6 +77,49 @@ export function mirrorName(name) {
     if (re.test(name)) return name.replace(re, rep);
   }
   return `${name}_mirror`;
+}
+
+// Reflection matrix (column-major) across the plane perpendicular to `axis`.
+function reflectMatrix(axis) {
+  const i = { x: 0, y: 1, z: 2 }[axis];
+  const m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  m[i * 5] = -1;
+  return m;
+}
+
+// Rotation part of a rest frame (translation dropped), as a 4x4 matrix.
+function rotationOnly(m) {
+  return [m[0], m[1], m[2], 0, m[4], m[5], m[6], 0, m[8], m[9], m[10], 0, 0, 0, 0, 1];
+}
+
+// The mirrored bone's pose: the rotation is conjugated through the reflection, so the mirrored
+// pose moves like the source pose did, even when the two rest frames differ in roll.
+function mirroredRot(src, shape, axis) {
+  if (!src.rot) return null;
+  const M = reflectMatrix(axis);
+  const srcFrame = rotationOnly(restFrame(src));
+  const dstFrame = rotationOnly(restFrame({ head: shape.head, tail: shape.tail }));
+  const poseRot = compose(poseQuat(src), [0, 0, 0]);
+  const world = mmul(M, mmul(srcFrame, mmul(poseRot, mmul(rigidInverse(srcFrame), M))));
+  return qFromMatrix(mmul(rigidInverse(dstFrame), mmul(world, dstFrame)));
+}
+
+// The mirrored bone's pose translation (a vector in the rest frame, mirrored like a position).
+function mirroredShift(src, shape, axis) {
+  if (!src.poseShift) return null;
+  const M = reflectMatrix(axis);
+  const srcFrame = rotationOnly(restFrame(src));
+  const dstFrame = rotationOnly(restFrame({ head: shape.head, tail: shape.tail }));
+  const world = transformPoint(M, transformPoint(srcFrame, src.poseShift));
+  return transformPoint(rigidInverse(dstFrame), world);
+}
+
+// The mirrored bone's pivot, in its own rest-frame coordinates.
+function mirroredPivot(src, shape, axis) {
+  if (!src.pivot) return null;
+  const world = transformPoint(restFrame(src), src.pivot);
+  const mirrored = mirrorPoint(world, axis);
+  return transformPoint(rigidInverse(restFrame({ head: shape.head, tail: shape.tail })), mirrored);
 }
 
 function mirrorPoint(p, axis) {
@@ -352,7 +395,10 @@ export function createArmatureStore(initial = null) {
           parent: src.parent,
           head: vadd3(src.head, offset),
           tail: vadd3(src.tail, offset),
-          pose: [...(src.pose || [0, 0, 0])]
+          pose: [...(src.pose || [0, 0, 0])],
+          rot: src.rot ? [...src.rot] : null,
+          poseShift: src.poseShift ? [...src.poseShift] : null,
+          pivot: src.pivot ? [...src.pivot] : null
         });
         return id;
       });
@@ -425,29 +471,67 @@ export function createArmatureStore(initial = null) {
           ? arm.bones.find((b) => b.name === mirrorName(arm.bones.find((x) => x.id === src.parent).name))
           : null;
         const id = newId(s, 'b');
+        const shape = { head: mirrorPoint(src.head, axis), tail: mirrorPoint(src.tail, axis) };
         arm.bones.push({
           id,
           name: wanted,
           parent: mirroredParent ? mirroredParent.id : null,
-          head: mirrorPoint(src.head, axis),
-          tail: mirrorPoint(src.tail, axis),
-          pose: [src.pose?.[0] ?? 0, -(src.pose?.[1] ?? 0), -(src.pose?.[2] ?? 0)]
+          head: shape.head,
+          tail: shape.tail,
+          pose: [src.pose?.[0] ?? 0, -(src.pose?.[1] ?? 0), -(src.pose?.[2] ?? 0)],
+          rot: mirroredRot(src, shape, axis),
+          poseShift: mirroredShift(src, shape, axis),
+          pivot: mirroredPivot(src, shape, axis)
         });
         return id;
       });
     },
 
-    // Pose mode: sets the bone's euler rotation (degrees).
+    // Pose mode: sets the bone's euler rotation (degrees). Keeps the quaternion in step.
     setPose(armId, boneId, eulerDeg, gesture = null) {
       commit((s) => {
         const bone = findBone(findArmature(s, armId), boneId);
         bone.pose = eulerDeg.map((v) => Number(v) || 0);
+        bone.rot = qFromEulerDegLocal(bone.pose);
       }, gesture);
+    },
+
+    // Pose mode (gizmo): sets the bone's pose transform: rotation quaternion [x, y, z, w] and the
+    // translation `shift` (rest-frame coordinates). The euler mirror is updated for the numeric fields.
+    setPoseTransform(armId, boneId, { rot, shift }, gesture = null) {
+      commit((s) => {
+        const bone = findBone(findArmature(s, armId), boneId);
+        const q = qnorm(rot);
+        if (!shift.every((v) => Number.isFinite(v))) throw new ArmatureError('badShift', 'shift must be finite');
+        bone.rot = q;
+        bone.pose = eulerDegFromQuat(q);
+        bone.poseShift = [shift[0], shift[1], shift[2]];
+      }, gesture);
+    },
+
+    // Pivot: the point the bone turns around in pose mode, in the bone's rest-frame coordinates.
+    setPivot(armId, boneId, point, gesture = null) {
+      commit((s) => {
+        const bone = findBone(findArmature(s, armId), boneId);
+        if (!point.every((v) => Number.isFinite(v))) throw new ArmatureError('badPivot', 'pivot must be finite');
+        bone.pivot = [point[0], point[1], point[2]];
+      }, gesture);
+    },
+
+    // Puts the pivot back on the bone's head (the joint).
+    resetPivot(armId, boneId) {
+      commit((s) => {
+        findBone(findArmature(s, armId), boneId).pivot = null;
+      });
     },
 
     resetPose(armId) {
       commit((s) => {
-        for (const b of findArmature(s, armId).bones) b.pose = [0, 0, 0];
+        for (const b of findArmature(s, armId).bones) {
+          b.pose = [0, 0, 0];
+          b.rot = [0, 0, 0, 1];
+          b.poseShift = [0, 0, 0];
+        }
       });
     },
 

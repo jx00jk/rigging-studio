@@ -135,3 +135,34 @@ export function transformPoint(m, p) {
 export function translationOf(m) {
   return [m[12], m[13], m[14]];
 }
+
+// Unit quaternion [x, y, z, w] from the rotation part of a column-major 4x4 matrix (Shepperd's method).
+export function qFromMatrix(m) {
+  const R = (i, j) => m[j * 4 + i];
+  const trace = R(0, 0) + R(1, 1) + R(2, 2);
+  let q;
+  if (trace > 0) {
+    const s = Math.sqrt(trace + 1) * 2;
+    q = [(R(2, 1) - R(1, 2)) / s, (R(0, 2) - R(2, 0)) / s, (R(1, 0) - R(0, 1)) / s, s / 4];
+  } else if (R(0, 0) > R(1, 1) && R(0, 0) > R(2, 2)) {
+    const s = Math.sqrt(1 + R(0, 0) - R(1, 1) - R(2, 2)) * 2;
+    q = [s / 4, (R(0, 1) + R(1, 0)) / s, (R(0, 2) + R(2, 0)) / s, (R(2, 1) - R(1, 2)) / s];
+  } else if (R(1, 1) > R(2, 2)) {
+    const s = Math.sqrt(1 + R(1, 1) - R(0, 0) - R(2, 2)) * 2;
+    q = [(R(0, 1) + R(1, 0)) / s, s / 4, (R(1, 2) + R(2, 1)) / s, (R(0, 2) - R(2, 0)) / s];
+  } else {
+    const s = Math.sqrt(1 + R(2, 2) - R(0, 0) - R(1, 1)) * 2;
+    q = [(R(0, 2) + R(2, 0)) / s, (R(1, 2) + R(2, 1)) / s, s / 4, (R(1, 0) - R(0, 1)) / s];
+  }
+  return qnorm(q);
+}
+
+// Inverse of qFromEulerDeg: Euler XYZ degrees (R = Rz * Ry * Rx) from a unit quaternion.
+export function eulerDegFromQuat(q) {
+  const m = compose(q, [0, 0, 0]);
+  const R = (i, j) => m[j * 4 + i];
+  const b = Math.asin(Math.max(-1, Math.min(1, -R(2, 0))));
+  const a = Math.abs(Math.cos(b)) > 1e-9 ? Math.atan2(R(2, 1), R(2, 2)) : 0;
+  const c = Math.abs(Math.cos(b)) > 1e-9 ? Math.atan2(R(1, 0), R(0, 0)) : Math.atan2(-R(0, 1), R(1, 1));
+  return [a, b, c].map((v) => v / DEG).map((v) => (Math.abs(v) < 1e-9 ? 0 : v));
+}

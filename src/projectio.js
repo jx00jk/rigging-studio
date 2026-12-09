@@ -3,7 +3,7 @@
 // moved to another device, or restored after the browser data was cleared.
 
 export const PROJECT_FORMAT = 'rigging-studio-project';
-export const PROJECT_VERSION = 1;
+export const PROJECT_VERSION = 2;
 
 export class ProjectFileError extends Error {
   constructor(code) {

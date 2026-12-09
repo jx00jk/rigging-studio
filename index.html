@@ -46,11 +46,6 @@
     </div>
 
     <div id="armBar" class="armbar" hidden>
-      <div class="armbar-row tools" id="armTools" role="group">
-        <button class="btn tool" data-tool="move" data-i18n="arm.tool.move">نقل</button>
-        <button class="btn tool" data-tool="rotate" data-i18n="arm.tool.rotate">تدوير</button>
-        <button class="btn tool" data-tool="scale" data-i18n="arm.tool.scale">تكبير</button>
-      </div>
       <div class="armbar-row">
         <button class="btn" id="armModeBtn" data-i18n="arm.mode.object">عرض</button>
         <button class="btn primary" id="armAddBtn" data-i18n="arm.add">إضافة عظمة</button>
@@ -138,6 +133,7 @@
         <label class="field"><span>Y</span><input id="poseY" class="input" type="range" min="-180" max="180" step="1" value="0"></label>
         <label class="field"><span>Z</span><input id="poseZ" class="input" type="range" min="-180" max="180" step="1" value="0"></label>
         <button class="btn" id="resetPoseBtn" data-i18n="arm.resetPose">إعادة الوضعية</button>
+        <button class="btn" id="resetPivotBtn" data-i18n="arm.pivotReset">إعادة المحور إلى المفصل</button>
       </div>
 
       <div class="section">

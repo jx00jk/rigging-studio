@@ -44,6 +44,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     poseY: $('poseY'),
     poseZ: $('poseZ'),
     resetPoseBtn: $('resetPoseBtn'),
+    resetPivotBtn: $('resetPivotBtn'),
     showLabels: $('showLabels'),
     showAxes: $('showAxes')
   };
@@ -323,23 +324,6 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     setStatus(next === 'object' ? '' : t(`arm.hint.${next}`));
   });
 
-  // Gizmo tool selector: each tool switches to the mode it works in (move and scale in edit, rotate in pose).
-  const TOOL_MODE = { move: 'edit', rotate: 'pose', scale: 'edit' };
-  const toolButtons = Array.from(document.querySelectorAll('#armTools [data-tool]'));
-  function paintTools() {
-    const current = direct.getTool();
-    for (const b of toolButtons) b.classList.toggle('primary', b.dataset.tool === current);
-  }
-  for (const b of toolButtons) {
-    b.addEventListener('click', () => {
-      if (placing) placing = null;
-      direct.setTool(b.dataset.tool);
-      store.setMode(TOOL_MODE[b.dataset.tool]);
-      paintTools();
-    });
-  }
-  paintTools();
-
   el.addBtn.addEventListener('click', () => {
     if (placing) {
       placing = null;
@@ -486,6 +470,12 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
   el.resetPoseBtn.addEventListener('click', () => {
     const armId = currentArmId();
     if (armId) attempt(() => store.resetPose(armId), t('arm.poseReset'));
+  });
+
+  // Pivot reset: puts the rotation centre back on the joint. The bone itself does not move.
+  el.resetPivotBtn.addEventListener('click', () => {
+    const r = activeBoneRef();
+    if (r) attempt(() => store.resetPivot(r.armId, r.boneId), t('arm.pivotDone'));
   });
 
   el.showLabels.addEventListener('change', render);

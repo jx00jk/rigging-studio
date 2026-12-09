@@ -3,15 +3,29 @@
 // Stored data (per bone, in armature space):
 //   head, tail : rest positions (world = armature space)
 //   parent     : id of parent bone or null
-//   pose       : [rx, ry, rz] euler degrees, relative to the bone's rest frame
+//   pose       : [rx, ry, rz] euler degrees, relative to the bone's rest frame (legacy; mirrors rot)
+//   rot        : [x, y, z, w] unit quaternion, relative to the rest frame (authoritative when present)
+//   poseShift  : translation of the pose, in the bone's rest-frame coordinates (default [0,0,0])
+//   pivot      : rotation centre for gizmo turns, in the bone's REST-frame coordinates (null = head).
+//                It does not affect the solved pose; it only says where turns happen.
 //
 // Rest frame of a bone: origin at head, +Y axis along head->tail, length = |tail-head|.
 // Local (rest) transform of a child = inverse(parent rest frame) * child rest frame.
 
 import {
   vsub, vlen, vnorm, qFromTo, qFromEulerDeg, compose, identity,
-  mmul, rigidInverse, transformPoint, translationOf
+  mmul, rigidInverse, transformPoint, translationOf, qnorm
 } from './math.js';
+
+// Rotation of a bone's pose as a quaternion: rot when stored, otherwise the legacy Euler angles.
+export function poseQuat(bone) {
+  return bone.rot ? qnorm(bone.rot) : qFromEulerDeg(bone.pose || [0, 0, 0]);
+}
+
+// Pose transform in the bone's rest frame: the rotation followed by the stored translation.
+export function poseTransform(bone) {
+  return compose(poseQuat(bone), bone.poseShift || [0, 0, 0]);
+}
 
 export const MIN_BONE_LENGTH = 1e-4;
 
@@ -72,9 +86,9 @@ export function solveArmature(armature) {
     const local = parent ? mmul(rigidInverse(restWorld.get(parent.id)), rw) : rw;
     restLocal.set(bone.id, local);
 
-    const rotation = compose(qFromEulerDeg(bone.pose || [0, 0, 0]), [0, 0, 0]);
+    const pose = poseTransform(bone);
     const parentPosed = parent ? posedWorld.get(parent.id) : identity();
-    const pw = mmul(parentPosed, mmul(local, rotation));
+    const pw = mmul(parentPosed, mmul(local, pose));
     posedWorld.set(bone.id, pw);
 
     const L = boneLength(bone);

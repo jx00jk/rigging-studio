@@ -8,6 +8,7 @@ import { createProjectStore } from './project.js';
 import { baseName, formatBytes } from './fileTypes.js';
 import { getRigSystems } from './rig/registry.js';
 import { createArmatureStore } from './armature/store.js';
+import { solveArmature } from './armature/skeleton.js';
 import { buildProjectPayload, parseProjectPayload, readEmbeddedProject, ProjectFileError, safeFileBase } from './projectio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -566,7 +567,13 @@ if (new URLSearchParams(location.search).has('debug')) {
   window.rigStudio = {
     get skin() { return skinRuntime; },
     get viewport() { return viewport; },
-    get armature() { return armStore; }
+    get armature() { return armStore; },
+    // posed head/tail of a bone, as the solver draws them (rest values in the store do not move with a pose)
+    posed(armId, boneId) {
+      const arm = armStore.getState().armatures.find((a) => a.id === armId);
+      const r = solveArmature(arm).get(boneId);
+      return { head: r.posed.head, tail: r.posed.tail };
+    }
   };
 }
 

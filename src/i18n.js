@@ -133,7 +133,6 @@ Object.assign(STRINGS.ar, {
     cancelPlace: 'إلغاء الإضافة',
     undo: 'تراجع',
     redo: 'إعادة',
-    tool: { move: 'نقل', rotate: 'تدوير', scale: 'تكبير' },
     newArm: 'جديد',
     delArm: 'حذف',
     armName: 'اسم الهيكل',
@@ -153,6 +152,7 @@ Object.assign(STRINGS.ar, {
     rotate: 'تدوير (15°)',
     poseTitle: 'الوضعية (درجات)',
     resetPose: 'إعادة الوضعية',
+    pivotReset: 'إعادة المحور إلى المفصل',
     showLabels: 'أسماء العظام',
     showAxes: 'المحاور',
     info: { world: 'عالمي', local: 'محلي (بالنسبة للأب)' },
@@ -183,7 +183,8 @@ Object.assign(STRINGS.ar, {
     mirrored: 'تم إنشاء العظمة المقابلة',
     boneDeleted: 'تم حذف العظمة',
     confirmDeleteRec: 'حذف هذه العظمة وكل فروعها؟',
-    poseReset: 'أُعيدت الوضعية إلى الوضع الأصلي'
+    poseReset: 'أُعيدت الوضعية إلى الوضع الأصلي',
+    pivotDone: 'أُعيد المحور إلى المفصل'
   }
 });
 
@@ -195,7 +196,6 @@ Object.assign(STRINGS.en, {
     cancelPlace: 'Cancel',
     undo: 'Undo',
     redo: 'Redo',
-    tool: { move: 'Move', rotate: 'Rotate', scale: 'Scale' },
     newArm: 'New',
     delArm: 'Delete',
     armName: 'Armature name',
@@ -215,6 +215,7 @@ Object.assign(STRINGS.en, {
     rotate: 'Rotate (15°)',
     poseTitle: 'Pose (degrees)',
     resetPose: 'Reset pose',
+    pivotReset: 'Reset pivot to joint',
     showLabels: 'Bone names',
     showAxes: 'Axes',
     info: { world: 'World', local: 'Local (to parent)' },
@@ -245,7 +246,8 @@ Object.assign(STRINGS.en, {
     mirrored: 'Mirrored bone created',
     boneDeleted: 'Bone deleted',
     confirmDeleteRec: 'Delete this bone and all its children?',
-    poseReset: 'Pose reset to rest position'
+    poseReset: 'Pose reset to rest position',
+    pivotDone: 'Pivot reset to joint'
   }
 });
 
