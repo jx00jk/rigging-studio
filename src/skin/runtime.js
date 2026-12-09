@@ -10,7 +10,7 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { solveArmature, restFrame } from '../armature/skeleton.js';
 import { mirrorName } from '../armature/store.js';
 import {
-  createSkinMesh, ensureGroup, pruneGroups, autoWeights, normalize, smooth, buildAdjacency,
+  createSkinMesh, ensureGroup, pruneGroups, autoWeights, normalize, smooth, buildAdjacency, islandsOf,
   buildMirrorMap, mirrorWeights, brushStamp, toInfluences, groupValues,
   serializeSkinMesh, deserializeSkinMesh
 } from './data.js';
@@ -232,12 +232,14 @@ export function createSkinRuntime({ viewport, store, onChange = () => {} }) {
     const solved = solveArmature(arm);
     const bones = arm.bones.map((b) => ({
       id: b.id,
+      parent: b.parent,
       head: solved.get(b.id).world.head,
       tail: solved.get(b.id).world.tail
     }));
     autoWeights(entry.sm, positionsOf(entry.restGeo), bones, {
       adjacency: adjacencyOf(entry),
-      smoothIterations: 2
+      islands: islandsOf(adjacencyOf(entry)),
+      smoothIterations: 0
     });
   }
 
@@ -592,6 +594,17 @@ export function createSkinRuntime({ viewport, store, onChange = () => {} }) {
     mirrorAll,
     clearGroup,
     paintAt,
+    // Debug/inspection: weights of every group for one mesh, keyed by bone id.
+    weightsOf(key) {
+      const e = entries.get(String(key));
+      if (!e) return null;
+      const out = {};
+      for (const [id, arr] of e.sm.groups) out[id] = Array.from(arr);
+      return out;
+    },
+    posedPositionsAll() {
+      return entryList().filter((e) => e.skinned).map((e) => ({ key: e.key, rest: positionsOf(e.restGeo), posed: posedPositions(e) }));
+    },
     beginStroke,
     modelRadius,
     undo,

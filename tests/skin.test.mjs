@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createSkinMesh, ensureGroup, setLocked, setVertexWeight, normalize, buildAdjacency,
-  smooth, buildMirrorMap, mirrorWeights, autoWeights, brushStamp, toInfluences,
+  smooth, buildMirrorMap, mirrorWeights, autoWeights, islandsOf, brushStamp, toInfluences,
   serializeSkinMesh, deserializeSkinMesh, pruneGroups, MAX_INFLUENCES
 } from '../src/skin/data.js';
 
@@ -177,4 +177,56 @@ test('pruneGroups drops groups of deleted bones', () => {
   assert.ok(sm.groups.has('keep'));
   assert.ok(!sm.groups.has('gone'));
   assert.ok(!sm.locked.has('gone'));
+});
+
+test('autoWeights is local: limb vertices follow only their bone; the parent shares weight only at the joint', () => {
+  const bones = [
+    { id: 'S', head: [0, 0, 0], tail: [0, 1, 0] },
+    { id: 'A', parent: 'S', head: [0.5, 0.8, 0], tail: [1.5, 0.8, 0] }
+  ];
+  const pos = new Float32Array([
+    0, 0.5, 0,        // torso, far from the arm joint
+    0.02, 0.5, 0.02,  // torso, still far from the joint
+    2, 0.8, 0,        // beyond the arm's tip
+    0.5, 0.8, 0.02    // exactly at the shoulder joint
+  ]);
+  const sm = createSkinMesh({ armatureId: 'a', vertexCount: 4 });
+  autoWeights(sm, pos, bones, { smoothIterations: 0, blend: 0.2 });
+  const S = sm.groups.get('S'), A = sm.groups.get('A');
+  assert.equal(S[0], 1); assert.equal(A[0], 0);
+  assert.equal(S[1], 1); assert.equal(A[1], 0);
+  assert.equal(A[2], 1); assert.equal(S[2], 0);
+  assert.ok(A[3] > 0.4 && A[3] < 0.6 && Math.abs(S[3] + A[3] - 1) < 1e-6, 'shoulder shares 50/50');
+});
+
+test('autoWeights per island: a torso piece never takes weight from a limb whose bone lies outside it', () => {
+  // Torso island: vertices 0,1,2 (linked). Arm island: vertices 3,4 (linked), far to the right.
+  const bones = [
+    { id: 'S', head: [0, 0, 0], tail: [0, 1, 0] },
+    { id: 'A', parent: 'S', head: [0.5, 0.8, 0], tail: [1.5, 0.8, 0] }
+  ];
+  const pos = new Float32Array([
+    0, 0.5, 0,
+    0.2, 0.5, 0,
+    0.35, 0.85, 0,   // torso corner, closer to the arm bone than to the spine
+    0.9, 0.8, 0,
+    1.1, 0.8, 0
+  ]);
+  const adjacency = [new Set([1, 2]), new Set([0, 2]), new Set([0, 1]), new Set([4]), new Set([3])];
+  const islands = islandsOf(adjacency);
+  assert.equal(islands.count, 2);
+  const sm = createSkinMesh({ armatureId: 'a', vertexCount: 5 });
+  autoWeights(sm, pos, bones, { smoothIterations: 0, islands, blend: 0 });
+  assert.equal(sm.groups.get('S')[2], 1, 'torso corner follows the spine');
+  assert.equal(sm.groups.get('A')[2], 0);
+  assert.equal(sm.groups.get('A')[3], 1, 'arm island follows the arm');
+});
+
+test('islandsOf joins duplicated vertices (split for normals) into one piece', () => {
+  // two triangles sharing an edge, with the shared edge's vertices duplicated
+  const pos = new Float32Array([0,0,0, 1,0,0, 0,1,0,  1,0,0, 1,1,0, 0,1,0]);
+  const idx = new Uint32Array([0,1,2, 3,4,5]);
+  const islands = islandsOf(buildAdjacency(pos, idx));
+  assert.equal(islands.count, 1);
+  assert.equal(new Set(islands.id).size, 1);
 });

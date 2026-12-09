@@ -197,39 +197,92 @@ function distToSegment(p, a, b) {
 // bones: [{ id, head:[x,y,z], tail:[x,y,z] }] in the same space as positions.
 export const WEIGHT_CUTOFF = 0.02;
 
-export function autoWeights(sm, positions, bones, { smoothIterations = 2, adjacency = null } = {}) {
+// Automatic weights are local, like hand-painted limbs: every vertex belongs fully to the bone
+// whose segment is nearest. Only around a joint (the head of a child bone) does a vertex share
+// its weight with the parent bone, and that sharing fades out within `blend` units. Vertices
+// far from a joint therefore never move with a bone they do not belong to.
+// bones: [{ id, parent, head:[x,y,z], tail:[x,y,z] }] in the same space as positions.
+// Connected pieces of a mesh (vertices linked by triangles). Returns { id: Int32Array, count }.
+export function islandsOf(adjacency) {
+  // accepts the neighbour lists directly, or the { neighbours, canon } object buildAdjacency returns.
+  // Duplicate vertices (same position, split for normals or UVs) share the island of their welded copy.
+  const list = Array.isArray(adjacency) ? adjacency : adjacency.neighbours;
+  const canon = Array.isArray(adjacency) ? null : adjacency.canon;
+  const n = list.length;
+  const id = new Int32Array(n).fill(-1);
+  let count = 0;
+  for (let s = 0; s < n; s++) {
+    if ((canon && canon[s] !== s) || id[s] >= 0) continue;
+    const stack = [s];
+    id[s] = count;
+    while (stack.length) {
+      const v = stack.pop();
+      for (const u of list[v]) {
+        if (id[u] < 0) { id[u] = count; stack.push(u); }
+      }
+    }
+    count++;
+  }
+  if (canon) for (let v = 0; v < n; v++) id[v] = id[canon[v]];
+  return { id, count };
+}
+
+// For each island, which bones may claim its vertices: a bone counts only if one of its points
+// (head, middle, tail) lies inside the island's bounding box. This stops a hand bone from
+// claiming the torso's corner just because that corner happens to be close to the wrist.
+// An island with no bone inside its box falls back to every bone.
+function allowedBonesPerIsland(positions, bones, islands) {
+  const boxes = Array.from({ length: islands.count }, () => ({ min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] }));
+  const n = islands.id.length;
+  for (let v = 0; v < n; v++) {
+    const box = boxes[islands.id[v]];
+    for (let c = 0; c < 3; c++) {
+      const x = positions[v * 3 + c];
+      if (x < box.min[c]) box.min[c] = x;
+      if (x > box.max[c]) box.max[c] = x;
+    }
+  }
+  return boxes.map((box) => {
+    const diag = Math.hypot(box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]);
+    const margin = 0.02 * diag;
+    const inside = (q) => [0, 1, 2].every((c) => q[c] >= box.min[c] - margin && q[c] <= box.max[c] + margin);
+    const allowed = bones.map((b) => {
+      const mid = [0, 1, 2].map((c) => (b.head[c] + b.tail[c]) / 2);
+      return inside(b.head) || inside(b.tail) || inside(mid);
+    });
+    return allowed.some(Boolean) ? allowed : allowed.map(() => true);
+  });
+}
+
+export function autoWeights(sm, positions, bones, { smoothIterations = 0, adjacency = null, blend = null, islands = null } = {}) {
   const n = sm.vertexCount;
   const raw = bones.map(() => new Float32Array(n));
-  const sigma = bones.map((b) => {
-    const len = Math.hypot(b.tail[0] - b.head[0], b.tail[1] - b.head[1], b.tail[2] - b.head[2]);
-    return Math.max(0.4 * len, 0.06);
-  });
+  const indexOf = new Map(bones.map((b, i) => [b.id, i]));
+  const blendR = blend ?? defaultBlend();
+  const allowed = islands ? allowedBonesPerIsland(positions, bones, islands) : null;
   const p = [0, 0, 0];
   for (let v = 0; v < n; v++) {
     p[0] = positions[v * 3]; p[1] = positions[v * 3 + 1]; p[2] = positions[v * 3 + 2];
-    let nearest = 0, nearestD = Infinity, total = 0;
+    const ok = allowed ? allowed[islands.id[v]] : null;
+    let nearest = 0, nearestD = Infinity;
     for (let b = 0; b < bones.length; b++) {
+      if (ok && !ok[b]) continue;
       const d = distToSegment(p, bones[b].head, bones[b].tail);
       if (d < nearestD) { nearestD = d; nearest = b; }
-      const g = Math.exp(-0.5 * (d / sigma[b]) * (d / sigma[b]));
-      raw[b][v] = g;
-      total += g;
     }
-    if (total < 1e-12) {
-      // far from every bone: follow the nearest one entirely
-      for (let b = 0; b < bones.length; b++) raw[b][v] = b === nearest ? 1 : 0;
-      continue;
+    raw[nearest][v] = 1;
+    const bone = bones[nearest];
+    const parentIndex = bone.parent != null ? indexOf.get(bone.parent) : undefined;
+    if (parentIndex !== undefined) {
+      const dj = Math.hypot(p[0] - bone.head[0], p[1] - bone.head[1], p[2] - bone.head[2]);
+      if (dj < blendR) {
+        const t = 1 - dj / blendR;
+        const s = t * t * (3 - 2 * t);      // smoothstep: 1 at the joint, 0 at the edge of the blend
+        const share = 0.5 * s;
+        raw[nearest][v] = 1 - share;
+        raw[parentIndex][v] = share;
+      }
     }
-    // keep the strongest influences, drop tiny ones, normalize
-    const order = bones.map((_, b) => b).sort((x, y) => raw[y][v] - raw[x][v]);
-    let kept = 0;
-    for (let k = 0; k < order.length; k++) {
-      const b = order[k];
-      const w = k < MAX_INFLUENCES ? raw[b][v] / total : 0;
-      raw[b][v] = w >= WEIGHT_CUTOFF ? w : 0;
-      kept += raw[b][v];
-    }
-    for (let b = 0; b < bones.length; b++) raw[b][v] = kept > EPS ? raw[b][v] / kept : 0;
   }
   for (let b = 0; b < bones.length; b++) {
     sm.groups.set(bones[b].id, raw[b]);
@@ -238,6 +291,14 @@ export function autoWeights(sm, positions, bones, { smoothIterations = 2, adjace
     smooth(sm, adjacency, { strength: 0.5, iterations: smoothIterations });
     normalize(sm);
   }
+}
+
+// Joint blending is off by default. Blending a joint shares weight between a limb and its parent,
+// which stretches triangles when the limb's own mesh reaches into the joint area. Rigid limbs
+// (the mannequin's boxes) must stay rigid, so nothing outside the limb moves at all.
+// Organic models can pass an explicit `blend` radius to soften joints.
+function defaultBlend() {
+  return 0;
 }
 
 // ---------- brush ----------
