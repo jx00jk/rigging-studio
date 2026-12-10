@@ -48,11 +48,27 @@
     <div id="armBar" class="armbar" hidden>
       <div class="armbar-row">
         <label class="check"><input type="checkbox" id="gizmoToggle" checked> <span data-i18n="arm.gizmo">gizmo</span></label>
+        <button class="btn" id="resetPoseBtn" data-i18n="arm.resetPose" disabled>إعادة الوضعية</button>
       </div>
+      <details class="armbar-options" id="optionsBox">
+        <summary data-i18n="arm.options">خيارات</summary>
+      <div class="armbar-row">
+        <label class="check"><input type="checkbox" id="optJointScale" checked> <span data-i18n="arm.optJointScale">تكبير وتصغير العظم بسحب المفصل</span></label>
+      </div>
+      <div class="armbar-row" id="optGizmoRow" hidden>
+        <label><span data-i18n="arm.optPivot">محور الدوران</span>
+          <select id="optPivot">
+            <option value="middle" data-i18n="arm.optPivotMiddle">منتصف العظمة</option>
+            <option value="head" data-i18n="arm.optPivotHead">المفصل العلوي</option>
+            <option value="tail" data-i18n="arm.optPivotTail">المفصل السفلي</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="optGizmoScale" checked> <span data-i18n="arm.optGizmoScale">تكبير وتصغير بالحلقة البرتقالية</span></label>
+      </div>
+      </details>
       <div class="armbar-row">
         <button class="btn" id="armModeBtn" data-i18n="arm.mode.object">عرض</button>
         <button class="btn primary" id="armAddBtn" data-i18n="arm.add">إضافة عظمة</button>
-        <button class="btn" id="resetPoseBtn" data-i18n="arm.resetPose" disabled>إعادة الوضعية</button>
         <button class="btn" id="armUndoBtn" data-i18n="arm.undo" disabled>تراجع</button>
         <button class="btn" id="armRedoBtn" data-i18n="arm.redo" disabled>إعادة</button>
       </div>

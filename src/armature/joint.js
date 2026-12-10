@@ -114,3 +114,17 @@ export function solveJointDrag(arm, boneId, end, target) {
   const joint = end === 'head' ? x.slice(0, 3) : x.slice(3);
   return { head: x.slice(0, 3), tail: x.slice(3), links: links.map((l) => ({ ...l, point: joint })) };
 }
+
+// Joint drag with the bone's length kept: the target is moved onto the sphere around the far end, so the
+// joint slides over the sphere and the bone keeps its posed length. Posed length equals rest length.
+export function lengthKeptTarget(arm, boneId, end, target) {
+  const bone = arm.bones.find((b) => b.id === boneId);
+  if (!bone) return target;
+  const [ph, pt] = posedEnds(arm, boneId);
+  const other = end === 'head' ? pt : ph;
+  const L = Math.hypot(pt[0] - ph[0], pt[1] - ph[1], pt[2] - ph[2]);
+  const d = [target[0] - other[0], target[1] - other[1], target[2] - other[2]];
+  const n = Math.hypot(d[0], d[1], d[2]);
+  if (n < 1e-12 || L < 1e-12) return target;
+  return [other[0] + (d[0] / n) * L, other[1] + (d[1] / n) * L, other[2] + (d[2] / n) * L];
+}

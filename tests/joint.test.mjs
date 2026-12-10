@@ -85,3 +85,55 @@ test('posed state is reported and reset returns the bones to rest', () => {
   store.resetPose(armId);
   assert.equal(store.isPosed(armId), false);
 });
+
+// ---- gizmo pivot turns (edit mode) and the length option ----
+import { qrotate } from '../src/armature/math.js';
+import { lengthKeptTarget } from '../src/armature/joint.js';
+
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+test('edit turn about the head keeps the head and the length; the tail turns', () => {
+  const { store, armId, lower } = rig();
+  const rd = qFromAxisAngle([0, 0, 1], 0.6);
+  const h0 = posed(store, lower).head.slice(), t0 = posed(store, lower).tail.slice();
+  store.rotateBoneRest(armId, lower, rd, null, 'head');
+  closeV(posed(store, lower).head, h0);
+  closeV(posed(store, lower).tail, [h0[0], h0[1], h0[2]].map((v, i) => v + qrotate(rd, t0.map((x, j) => x - h0[j]))[i]));
+  close(dist(posed(store, lower).head, posed(store, lower).tail), dist(h0, t0));
+});
+
+test('edit turn about the middle keeps the middle fixed', () => {
+  const { store, armId, lower } = rig();
+  const p0 = posed(store, lower);
+  const mid0 = p0.head.map((v, i) => (v + p0.tail[i]) / 2);
+  store.rotateBoneRest(armId, lower, qFromAxisAngle([1, 0, 0], 0.4), null, 'middle');
+  const p1 = posed(store, lower);
+  closeV(p1.head.map((v, i) => (v + p1.tail[i]) / 2), mid0);
+});
+
+test('edit turn under a posed parent turns the bone by the world rotation about the pivot', () => {
+  const { store, armId, upper, lower } = rig();
+  store.setPoseTransform(armId, upper, { rot: qFromAxisAngle([0, 0, 1], 0.5), shift: [0, 0, 0] });
+  const rd = qFromAxisAngle([0, 0, 1], 0.8);
+  const p0 = posed(store, lower);
+  store.rotateBoneRest(armId, lower, rd, null, 'head');
+  const p1 = posed(store, lower);
+  closeV(p1.head, p0.head);
+  closeV(p1.tail, p0.head.map((v, i) => v + qrotate(rd, p0.tail.map((x, j) => x - p0.head[j]))[i]));
+});
+
+test('a joined child follows the parent when the parent turns about its middle', () => {
+  const { store, armId, upper, lower } = rig();
+  store.rotateBoneRest(armId, upper, qFromAxisAngle([0, 0, 1], 0.3), null, 'middle');
+  closeV(bone(store, lower).head, bone(store, upper).tail);
+});
+
+test('length kept: the target moves onto the sphere around the far end at the bone length', () => {
+  const { store, armId, lower } = rig();
+  const arm = store.getState().armatures[0];
+  const p = posed(store, lower);
+  const L = dist(p.head, p.tail);
+  const t = lengthKeptTarget(arm, lower, 'tail', [p.head[0] + 3, p.head[1], p.head[2]]);
+  close(dist(t, p.head), L, 1e-9);
+  closeV(t.map((v, i) => v - p.head[i]).map((v) => v / L), [1, 0, 0], 1e-9);
+});

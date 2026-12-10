@@ -23,7 +23,9 @@ import { solveArmature } from './skeleton.js';
 import { boneGeometry } from './view.js';
 import { createMoveGizmo } from '../gizmo/move.js';
 import { createRotateGizmo } from '../gizmo/rotate.js';
-import { gizmoAxes, turnedPose } from '../gizmo/rotate-math.js';
+import { gizmoAxes, turnedPoseAbout } from '../gizmo/rotate-math.js';
+import { lengthKeptTarget } from './joint.js';
+import { getSettings } from './settings.js';
 import { createTrail } from '../gizmo/trail.js';
 
 const HANDLE_PX = 26;          // hit radius around a joint, in CSS pixels
@@ -143,6 +145,7 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     const wpp = worldPerPixel(mid);
     const axes = gizmoAxes(solvedBone);
     moveGizmo.show(mid, wpp, axes);
+    rotateGizmo.setScaleShown(store.getMode() === 'edit' && getSettings().gizmoScale);
     rotateGizmo.show({ center: mid, worldPerPx: wpp, axes, ...cameraAxes() });
   }
 
@@ -328,12 +331,16 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       drag = { kind: 'move', armId: hit.armId, boneId: hit.boneId, session, gesture, trailFrom };
     } else if (hit.kind === 'rotate') {
       const pointer = { x: e.clientX, y: e.clientY };
+      if (hit.part === 'scale' && !getSettings().gizmoScale) return false;
       const session = rotateGizmo.begin(hit.part, rayAt(e.clientX, e.clientY), pointer, toScreen);
       if (!session) return false;
       if (hit.part === 'scale') {
         drag = { kind: 'scale', armId: hit.armId, boneId: hit.boneId, session, head0: bone.head.slice(), tail0: bone.tail.slice(), gesture, trailFrom };
       } else {
-        drag = { kind: 'turn', armId: hit.armId, boneId: hit.boneId, session, gesture, trailFrom };
+        // Pivot and mode are fixed at the start of the drag, so a turn never changes its centre midway.
+        const pivot = getSettings().rotatePivot;
+        const centre = pivot === 'head' ? posed.head : pivot === 'tail' ? posed.tail : middleOf(posed);
+        drag = { kind: 'turn', armId: hit.armId, boneId: hit.boneId, session, gesture, trailFrom, mode: store.getMode(), pivot, centre };
       }
     } else {
       return false;
@@ -347,8 +354,10 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     try {
       if (drag.kind === 'handle') {
         // The joint lands under the finger; the far end stays put in the posed scene (see joint.js).
-        const p = planePoint(e.clientX, e.clientY, drag.origin);
+        let p = planePoint(e.clientX, e.clientY, drag.origin);
         if (!p) return;
+        // Joint scaling off: the joint slides over the sphere around the far end, keeping the length.
+        if (!getSettings().jointScale) p = lengthKeptTarget(currentArm(drag.armId), drag.boneId, drag.end, p);
         store.dragJoint(drag.armId, drag.boneId, drag.end, p, drag.gesture);
       } else if (drag.kind === 'move') {
         const delta = moveGizmo.update(drag.session, rayAt(e.clientX, e.clientY));
@@ -356,10 +365,16 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       } else if (drag.kind === 'turn') {
         const res = rotateGizmo.update(drag.session, rayAt(e.clientX, e.clientY), e.clientX, e.clientY);
         if (!res || res.kind !== 'turn') return;
-        // Read the armature each time, so every step builds on the pose the store holds.
-        const arm = currentArm(drag.armId);
-        const solved = solveArmature(arm);
-        store.setPoseTransform(drag.armId, drag.boneId, turnedPose(arm, drag.boneId, res.rd, solved), drag.gesture);
+        if (drag.mode === 'edit') {
+          // Edit: the rest shape turns about the pivot; the pose is never touched.
+          store.rotateBoneRest(drag.armId, drag.boneId, res.rd, drag.gesture, drag.pivot);
+        } else {
+          // Pose: the bone turns about the pivot picked at the start. Read the armature each time, so
+          // every step builds on the pose the store holds.
+          const arm = currentArm(drag.armId);
+          const solved = solveArmature(arm);
+          store.setPoseTransform(drag.armId, drag.boneId, turnedPoseAbout(arm, drag.boneId, res.rd, drag.centre, solved), drag.gesture);
+        }
       } else if (drag.kind === 'scale') {
         const res = rotateGizmo.update(drag.session, rayAt(e.clientX, e.clientY), e.clientX, e.clientY);
         if (!res || res.kind !== 'scale') return;

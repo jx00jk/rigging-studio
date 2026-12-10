@@ -4,7 +4,7 @@
 
 import { solveJointDrag } from './joint.js';
 import { MIN_BONE_LENGTH, boneLength, boneDirection, restFrame, poseQuat, solveArmature } from './skeleton.js';
-import { qFromEulerDeg as qFromEulerDegLocal, qrotate as qrotateLocal, eulerDegFromQuat, qnorm, qFromMatrix, compose, mmul, rigidInverse, transformPoint } from './math.js';
+import { qFromEulerDeg as qFromEulerDegLocal, qrotate as qrotateLocal, eulerDegFromQuat, qnorm, qFromMatrix, qmul, compose, mmul, rigidInverse, transformPoint } from './math.js';
 
 const HISTORY_LIMIT = 100;
 export const STATE_VERSION = 1;
@@ -436,6 +436,37 @@ export function createArmatureStore(initial = null) {
         const bone = findBone(findArmature(s, armId), boneId);
         if (head) bone.head = [...head];
         if (tail) bone.tail = [...tail];
+      }, gesture);
+    },
+
+    // Edit mode turn: the rest shape of one bone turns by the world rotation rd about a pivot
+    // ('middle' | 'head' | 'tail' of the rest bone). Joined neighbours keep their joints: a child joined at
+    // the tail, and a parent joined at the head, have that end moved with the joint. Pose is not touched.
+    rotateBoneRest(armId, boneId, rd, gesture = null, pivot = 'middle') {
+      commit((s) => {
+        const arm = findArmature(s, armId);
+        const bone = findBone(arm, boneId);
+        const solved = solveArmature(arm);
+        const parent = bone.parent != null ? findBone(arm, bone.parent) : null;
+        // World rotation rd, seen from the rest shape: P maps armature rest coordinates to the posed scene.
+        let qP = [0, 0, 0, 1];
+        if (parent) {
+          const qRest = qFromMatrix(restFrame(parent));
+          qP = qmul(qFromMatrix(solved.get(parent.id).matrix), [-qRest[0], -qRest[1], -qRest[2], qRest[3]]);
+        }
+        const qPinv = [-qP[0], -qP[1], -qP[2], qP[3]];
+        const Rr = qnorm(qmul(qPinv, qmul(rd, qP)));
+        const oh = [...bone.head], ot = [...bone.tail];
+        const c = pivot === 'head' ? oh : pivot === 'tail' ? ot : [0, 1, 2].map((i) => (oh[i] + ot[i]) / 2);
+        const f = (p) => {
+          const r = qrotateLocal(Rr, [p[0] - c[0], p[1] - c[1], p[2] - c[2]]);
+          return [c[0] + r[0], c[1] + r[1], c[2] + r[2]];
+        };
+        const same = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-6;
+        for (const ch of arm.bones) if (ch.parent === boneId && same(ch.head, ot)) ch.head = f(ot);
+        if (parent && same(parent.tail, oh)) parent.tail = f(oh);
+        bone.head = f(oh);
+        bone.tail = f(ot);
       }, gesture);
     },
 
