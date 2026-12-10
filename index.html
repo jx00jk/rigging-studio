@@ -50,25 +50,6 @@
         <label class="check"><input type="checkbox" id="gizmoToggle" checked> <span data-i18n="arm.gizmo">gizmo</span></label>
       </div>
       <div class="armbar-row">
-        <label class="check"><input type="checkbox" id="multiSelect"> <span data-i18n="arm.multiSelect">تحديد متعدد</span></label>
-      </div>
-      <div class="armbar-row" id="gizmoOptions">
-        <label><span data-i18n="arm.spaceLabel">المحاذاة</span>
-          <select id="gizmoSpace">
-            <option value="bone" data-i18n="arm.spaceBone">العظمة</option>
-            <option value="parent" data-i18n="arm.spaceParent">الأب</option>
-            <option value="world" data-i18n="arm.spaceWorld">العالم</option>
-          </select>
-        </label>
-        <label id="pivotRow" hidden><span data-i18n="arm.pivotLabel">المحور</span>
-          <select id="gizmoPivot">
-            <option value="middle" data-i18n="arm.pivotMiddle">المنتصف</option>
-            <option value="head" data-i18n="arm.pivotHead">الرأس</option>
-            <option value="tail" data-i18n="arm.pivotTail">الذيل</option>
-          </select>
-        </label>
-      </div>
-      <div class="armbar-row">
         <button class="btn" id="armModeBtn" data-i18n="arm.mode.object">عرض</button>
         <button class="btn primary" id="armAddBtn" data-i18n="arm.add">إضافة عظمة</button>
         <button class="btn" id="armUndoBtn" data-i18n="arm.undo" disabled>تراجع</button>
@@ -119,10 +100,6 @@
         <label class="field">
           <span data-i18n="arm.boneLength">الطول</span>
           <input id="boneLengthInput" class="input" type="number" step="0.01" min="0.001">
-        </label>
-        <label class="field">
-          <span data-i18n="arm.roll">اللف (درجة)</span>
-          <input id="boneRollInput" class="input" type="number" step="1">
         </label>
         <label class="field">
           <span data-i18n="arm.parent">الأب</span>

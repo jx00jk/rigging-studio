@@ -439,12 +439,10 @@ export function createSkinRuntime({ viewport, store, onChange = () => {} }) {
       const arm = armature(e.sm.armatureId);
       if (!arm || topologySignature(arm) !== e.topology) continue;
       const solved = solveArmature(arm);
-      // Match bones by id, not by position: the skeleton was built in the order of the bind.
-      for (const b of arm.bones) {
-        const idx = e.boneIndex.get(b.id);
-        if (idx === undefined) continue;
-        e.skeleton.bones[idx].matrixWorld.fromArray(solved.get(b.id).matrix);
-      }
+      arm.bones.forEach((b, i) => {
+        const bone = e.skeleton.bones[i];
+        bone.matrixWorld.fromArray(solved.get(b.id).matrix);
+      });
       e.skeleton.update();
     }
     dirtyPose = false;

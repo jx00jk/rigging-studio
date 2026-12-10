@@ -32,7 +32,6 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     boneSection: $('boneSection'),
     boneName: $('boneNameInput'),
     boneLength: $('boneLengthInput'),
-    boneRoll: $('boneRollInput'),
     boneParent: $('boneParentSel'),
     childBtn: $('boneChildBtn'),
     dupBtn: $('boneDupBtn'),
@@ -49,12 +48,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     showPoseNumbers: $('showPoseNumbers'),
     showLabels: $('showLabels'),
     showAxes: $('showAxes'),
-    gizmoToggle: $('gizmoToggle'),
-    multiSelect: $('multiSelect'),
-    gizmoOptions: $('gizmoOptions'),
-    gizmoSpace: $('gizmoSpace'),
-    gizmoPivot: $('gizmoPivot'),
-    pivotRow: $('pivotRow')
+    gizmoToggle: $('gizmoToggle')
   };
 
   let placing = null; // { armId, parentId, stage: 'head' | 'tail', head }
@@ -78,7 +72,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
       : createClassicManipulation({ viewport, store, container, shouldHandle });
   }
   mountDirect();
-  const modesFor = () => ['object', 'edit', 'pose'];
+  const modesFor = () => (gizmoOn ? ['object', 'edit'] : ['object', 'edit', 'pose']);
   let statusText = '';
 
   // ---------- helpers ----------
@@ -211,7 +205,6 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     if (activeBone) {
       el.boneName.value = activeBone.name;
       el.boneLength.value = vlen(vsub(activeBone.tail, activeBone.head)).toFixed(3);
-      el.boneRoll.value = Math.round(((activeBone.roll || 0) * 180) / Math.PI);
       const blocked = descendantsOf(state, arm.id, activeBone.id);
       el.boneParent.innerHTML = '';
       const none = document.createElement('option');
@@ -240,14 +233,10 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     }
     el.editSection.hidden = mode !== 'edit' || !activeBone;
     el.poseSection.hidden = gizmoOn
-      ? mode !== 'pose' || !activeBone || !el.showPoseNumbers.checked
+      ? mode !== 'edit' || !activeBone || !el.showPoseNumbers.checked
       : mode !== 'pose' || !activeBone;
     el.showPoseNumbers.closest('label').hidden = !gizmoOn;
     el.showAxes.closest('label').hidden = gizmoOn;
-    el.gizmoOptions.hidden = !gizmoOn;
-    el.multiSelect.checked = store.getMultiSelect();
-    el.gizmoSpace.value = direct?.getSpace?.() ?? 'bone';
-    el.pivotRow.hidden = !(gizmoOn && mode === 'pose' && activeBone);
 
     // view
     view.remember(state);
@@ -432,12 +421,6 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     if (r) attempt(() => store.setBoneLength(r.armId, r.boneId, v));
   });
 
-  el.boneRoll.addEventListener('change', () => {
-    const r = activeBoneRef();
-    const deg = Number(el.boneRoll.value);
-    if (r && Number.isFinite(deg)) attempt(() => store.setBoneRoll(r.armId, r.boneId, (deg * Math.PI) / 180));
-  });
-
   el.boneParent.addEventListener('change', () => {
     const r = activeBoneRef();
     if (r) attempt(() => store.setParent(r.armId, r.boneId, el.boneParent.value || null));
@@ -518,15 +501,11 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
   el.showLabels.addEventListener('change', render);
   el.showAxes.addEventListener('change', render);
 
-  // Gizmo space and pivot. The pivot choice applies to the selected bone in pose mode.
-  el.multiSelect.addEventListener('change', () => store.setMultiSelect(el.multiSelect.checked));
-  el.gizmoSpace.addEventListener('change', () => direct?.setSpace?.(el.gizmoSpace.value));
-  el.gizmoPivot.addEventListener('change', () => direct?.setPivot?.(el.gizmoPivot.value));
-
   // The gizmo option: switches the manipulation system and remembers the choice.
   el.gizmoToggle.addEventListener('change', () => {
     gizmoOn = el.gizmoToggle.checked;
     saveGizmoPref(gizmoOn);
+    if (gizmoOn && store.getMode() === 'pose') store.setMode('edit');
     mountDirect();
     render();
   });

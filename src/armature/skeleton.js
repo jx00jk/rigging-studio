@@ -14,7 +14,7 @@
 
 import {
   vsub, vlen, vnorm, qFromTo, qFromEulerDeg, compose, identity,
-  mmul, rigidInverse, transformPoint, translationOf, qnorm, qmul, qFromAxisAngle
+  mmul, rigidInverse, transformPoint, translationOf, qnorm
 } from './math.js';
 
 // Rotation of a bone's pose as a quaternion: rot when stored, otherwise the legacy Euler angles.
@@ -37,11 +37,9 @@ export function boneDirection(bone) {
   return vnorm(vsub(bone.tail, bone.head));
 }
 
-// Rest frame of a bone: y runs head to tail; roll (radians, optional, default 0) turns it about that axis.
 export function restFrame(bone) {
   const dir = boneDirection(bone);
-  let q = qFromTo([0, 1, 0], dir.some((v) => v !== 0) ? dir : [0, 1, 0]);
-  if (bone.roll) q = qmul(q, qFromAxisAngle([0, 1, 0], bone.roll));
+  const q = qFromTo([0, 1, 0], dir.some((v) => v !== 0) ? dir : [0, 1, 0]);
   return compose(q, bone.head);
 }
 

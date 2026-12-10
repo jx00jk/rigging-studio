@@ -45,27 +45,11 @@ export function gizmoAxes(solvedBone) {
 }
 
 // Pose (rotation + translation) after turning the bone by the world rotation Rd about its pivot.
-// Pose of one bone turned by Rd about a fixed world point (a group turn uses one shared point).
-export function turnedPoseAbout(armature, boneId, Rd, centre, solved = solveArmature(armature)) {
-  const f = boneFrames(armature, solved, boneId);
-  const about = compose(Rd, vsub(centre, qrotate(Rd, centre)));   // rotation about the world point
-  const Mnew = mmul(rigidInverse(f.A), mmul(about, f.W));
-  return { rot: qnorm(qFromMatrix(Mnew)), shift: translationOf(Mnew) };
-}
-
-// Pose of one bone turned by Rd about its own pivot.
 export function turnedPose(armature, boneId, Rd, solved = solveArmature(armature)) {
   const f = boneFrames(armature, solved, boneId);
-  return turnedPoseAbout(armature, boneId, Rd, transformPoint(f.W, f.pivotLocal), solved);
-}
-
-// Pose (rotation + translation) after moving the bone by a world delta. Only the pose changes:
-// the rotation stays as it is and the translation grows by the delta, in the bone's own frame.
-// Children follow through the parent's posed frame; the rest pose is not touched.
-export function movedPose(armature, boneId, worldDelta, solved = solveArmature(armature)) {
-  const f = boneFrames(armature, solved, boneId);
-  const T = compose([0, 0, 0, 1], worldDelta);
-  const Mnew = mmul(rigidInverse(f.A), mmul(T, f.W));
+  const c = transformPoint(f.W, f.pivotLocal);
+  const about = compose(Rd, vsub(c, qrotate(Rd, c)));   // rotation about the world point c
+  const Mnew = mmul(rigidInverse(f.A), mmul(about, f.W));
   return { rot: qnorm(qFromMatrix(Mnew)), shift: translationOf(Mnew) };
 }
 
