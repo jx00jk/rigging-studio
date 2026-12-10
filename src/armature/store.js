@@ -2,7 +2,7 @@
 // Every mutation goes through commit(), which validates the result, records
 // undo history, and notifies listeners. Selection and mode are not undoable.
 
-import { MIN_BONE_LENGTH, boneLength, boneDirection, restFrame, poseQuat } from './skeleton.js';
+import { MIN_BONE_LENGTH, boneLength, boneDirection, restFrame, poseQuat, solveArmature } from './skeleton.js';
 import { qFromEulerDeg as qFromEulerDegLocal, qrotate as qrotateLocal, eulerDegFromQuat, qnorm, qFromMatrix, compose, mmul, rigidInverse, transformPoint } from './math.js';
 
 const HISTORY_LIMIT = 100;
@@ -136,14 +136,40 @@ function sameSpot(a, b) {
 }
 
 // Translates `bone` by delta, then the children connected to its old tail, recursively.
-function translateWithConnected(arm, bone, delta, seen) {
+// A world-space move of a bone, written in the bone's rest coordinates (rest points are stored that way).
+// A posed parent turns the child, so the move is first turned back into the parent's rest frame:
+//   rest move = R(parent rest) * R(parent posed)^T * world move
+// Then the child moves in the world exactly as asked, whatever the parent's pose.
+function restMoveFor(arm, bone, worldDelta, solved) {
+  const parent = bone.parent != null ? arm.bones.find((b) => b.id === bone.parent) : null;
+  if (!parent) return worldDelta;
+  const restM = restFrame(parent);
+  const posedM = solved.get(parent.id).matrix;
+  // R(posed)^T * d : dot of each column with d
+  const d = worldDelta;
+  const w = [
+    posedM[0] * d[0] + posedM[1] * d[1] + posedM[2] * d[2],
+    posedM[4] * d[0] + posedM[5] * d[1] + posedM[6] * d[2],
+    posedM[8] * d[0] + posedM[9] * d[1] + posedM[10] * d[2]
+  ];
+  // R(rest) * w
+  return [
+    restM[0] * w[0] + restM[4] * w[1] + restM[8] * w[2],
+    restM[1] * w[0] + restM[5] * w[1] + restM[9] * w[2],
+    restM[2] * w[0] + restM[6] * w[1] + restM[10] * w[2]
+  ];
+}
+
+// Moves a bone by a world delta, and the children connected at its tail with it.
+function translateWithConnected(arm, bone, worldDelta, seen, solved) {
   if (seen.has(bone.id)) return;
   seen.add(bone.id);
   const oldTail = bone.tail.slice();
   const connected = arm.bones.filter((c) => c.parent === bone.id && sameSpot(c.head, oldTail));
+  const delta = restMoveFor(arm, bone, worldDelta, solved);
   bone.head = vadd3(bone.head, delta);
   bone.tail = vadd3(bone.tail, delta);
-  for (const child of connected) translateWithConnected(arm, child, delta, seen);
+  for (const child of connected) translateWithConnected(arm, child, worldDelta, seen, solved);
 }
 
 export function createArmatureStore(initial = null) {
@@ -417,7 +443,8 @@ export function createArmatureStore(initial = null) {
     moveBone(armId, boneId, delta, gesture = null) {
       commit((s) => {
         const arm = findArmature(s, armId);
-        translateWithConnected(arm, findBone(arm, boneId), delta, new Set());
+        const solved = solveArmature(arm);
+        translateWithConnected(arm, findBone(arm, boneId), delta, new Set(), solved);
       }, gesture);
     },
 
