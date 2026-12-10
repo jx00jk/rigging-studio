@@ -267,9 +267,12 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
         }
       }
       const handle = moveGizmo.pick(clientX, clientY, toScreen);
-      if (handle) return { kind: 'move', handle, armId: arm.id, boneId: bone.id };
       const part = rotateGizmo.pick(clientX, clientY, toScreen);
-      if (part) return { kind: 'rotate', part, armId: arm.id, boneId: bone.id };
+      // An arc wins over an axis arrow that crosses it, so every part of every arc can be grabbed.
+      // The centre and the plane handles still come first.
+      const arrowAxis = handle === 'x' || handle === 'y' || handle === 'z';
+      if (part && (!handle || arrowAxis)) return { kind: 'rotate', part, armId: arm.id, boneId: bone.id };
+      if (handle) return { kind: 'move', handle, armId: arm.id, boneId: bone.id };
     }
     // Bodies of the active armature (nearest first). A body press only selects the bone.
     const sel = store.getSelection();

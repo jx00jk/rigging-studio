@@ -114,14 +114,21 @@ export function createClassicManipulation({ viewport, store, container, shouldHa
 
   // Returns { kind: 'handle', end: 'head'|'tail', armId, boneId } | { kind: 'body', ... } | null
   function hitTest(clientX, clientY) {
-    const target = handleTarget();
-    if (target) {
-      const { arm, bone } = target;
-      const posed = posedEnds(arm, bone);
-      for (const end of ['head', 'tail']) {
-        const s = toScreen(posed[end]);
-        if (Math.hypot(clientX - s.x, clientY - s.y) <= HANDLE_PX) {
-          return { kind: 'handle', end, armId: arm.id, boneId: bone.id };
+    // In edit mode every joint of the active armature can be grabbed: the selected bone first, then the rest.
+    // A press on a joint of another bone selects that bone and moves the joint (it does not move the whole bone).
+    if (store.getMode() === 'edit') {
+      const sel = store.getSelection();
+      const arm = store.getState().armatures.find((a) => a.id === sel.armatureId);
+      if (arm) {
+        const ordered = [...arm.bones].sort((x, y) => (x.id === sel.activeBoneId ? -1 : y.id === sel.activeBoneId ? 1 : 0));
+        for (const bone of ordered) {
+          const posed = posedEnds(arm, bone);
+          for (const end of ['head', 'tail']) {
+            const s = toScreen(posed[end]);
+            if (Math.hypot(clientX - s.x, clientY - s.y) <= HANDLE_PX) {
+              return { kind: 'handle', end, armId: arm.id, boneId: bone.id };
+            }
+          }
         }
       }
     }
@@ -173,8 +180,11 @@ export function createClassicManipulation({ viewport, store, container, shouldHa
 
     if (hit.kind === 'handle') {
       // The joint follows the finger by the same amount; the rest point shifts accordingly.
+      // The joint is where it is drawn (posed). The solver keeps the far end and linked bones in place.
       const origin = posedEnds(arm, bone)[hit.end];
-      drag = { kind: 'endpoint', end: hit.end, armId: hit.armId, boneId: hit.boneId, origin, startRest: bone[hit.end].slice(), last: origin, gesture: `drag-${++gestureSeq}` };
+      const startPlane = planePoint(e.clientX, e.clientY, origin);
+      if (!startPlane) return false;
+      drag = { kind: 'endpoint', end: hit.end, armId: hit.armId, boneId: hit.boneId, origin, startPlane, gesture: `drag-${++gestureSeq}` };
     } else if (mode === 'edit') {
       const mid = middleOf(posedEnds(arm, bone));
       const start = planePoint(e.clientX, e.clientY, mid);
@@ -194,8 +204,9 @@ export function createClassicManipulation({ viewport, store, container, shouldHa
       if (drag.kind === 'endpoint') {
         const p = planePoint(e.clientX, e.clientY, drag.origin);
         if (!p) return;
-        const next = vadd(drag.startRest, vsub(p, drag.origin));
-        store.setBonePoints(drag.armId, drag.boneId, { [drag.end]: next }, drag.gesture);
+        // The joint moves by the finger's movement since the press.
+        const target = vadd(drag.origin, vsub(p, drag.startPlane));
+        store.dragJoint(drag.armId, drag.boneId, drag.end, target, drag.gesture);
       } else if (drag.kind === 'move') {
         const p = planePoint(e.clientX, e.clientY, drag.origin);
         if (!p) return;
