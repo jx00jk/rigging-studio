@@ -1,73 +1,83 @@
 // Direct manipulation of bones with one finger, through the gizmo (Nomad style).
 //
-// Edit mode only. The selected bone shows one gizmo at the middle of its body:
-//   arrows (x, y, z)          slide the whole bone along that world axis
+// Edit mode only. The selected bone shows one gizmo at the middle of its body, turned to the bone's
+// own axes (so it turns with the bone):
+//   arrows (x, y, z)          slide the whole bone along that axis (diamond tip outside the arc)
 //   plane squares (on arrows) slide the bone inside the plane of two axes
 //   brown disk (centre)       slides the bone freely in the plane facing the camera
-//   coloured arcs (x, y, z)   turn the bone around the middle, about that world axis
+//   coloured arcs (x, y, z)   turn the bone around the middle, about that axis
 //   dark arc                  turns the bone around the axis pointing at the viewer
 //   orange outer ring         scales the bone about its middle (pull out = bigger)
 // One part is used per press. The part being dragged turns yellow and the rest fade.
-// A purple trail shows the path of the finger during a drag, and a red dot marks the last touch.
+// A purple straight line joins where the bone's middle was at the start of a drag to where it is now.
 //
-// The two joints (ends of the selected bone) reshape the bone on their own. Pressing a joint hides
-// the gizmo until the finger lifts. Pressing the body only selects the bone; it never moves it.
-// Anything else is left to the camera (OrbitControls).
+// The two joints (ends of the selected bone) reshape the bone on their own. A press on a joint makes
+// it glow and hides the gizmo until the finger lifts. A press on the body selects the bone and makes
+// the body glow for a moment; the gizmo appears after that glow.
 //
 // Drawing and drag maths live in ../gizmo/. This file connects them to the store and the pointer.
 
 import * as THREE from 'three';
 import { vsub, vadd, vscale } from './math.js';
 import { solveArmature } from './skeleton.js';
+import { boneGeometry } from './view.js';
 import { createMoveGizmo } from '../gizmo/move.js';
 import { createRotateGizmo } from '../gizmo/rotate.js';
-import { pivotWorld, turnedPose } from '../gizmo/rotate-math.js';
+import { gizmoAxes, turnedPose } from '../gizmo/rotate-math.js';
 import { createTrail } from '../gizmo/trail.js';
 
 const HANDLE_PX = 26;          // hit radius around a joint, in CSS pixels
 const BODY_PX = 22;            // hit distance from the bone's centre line
 const HANDLE_RADIUS_PX = 9;    // drawn joint radius on screen
-const INDICATOR_PX = 4;        // red last-touch dot radius on screen
+const FLASH_MS = 260;          // how long a pressed joint or body glows
+const JOINT_COLOR = { head: 0x3fb8a8, tail: 0xf2c14e };
+const GLOW_COLOR = 0xffffff;
 
 export function createDirectManipulation({ viewport, store, container, shouldHandle = () => true }) {
   const camera = viewport.camera;
   const scene = viewport.scene;
 
-  // ---------- joints (ends of the selected bone) ----------
+  // ---------- joints (ends of the selected bone), drawn where the bone really is ----------
   const handleGroup = new THREE.Group();
   handleGroup.name = 'BoneHandles';
   scene.add(handleGroup);
 
   const handleMat = {
-    head: new THREE.MeshBasicMaterial({ color: 0x3fb8a8, depthTest: false, transparent: true, opacity: 0.95 }),
-    tail: new THREE.MeshBasicMaterial({ color: 0xf2c14e, depthTest: false, transparent: true, opacity: 0.95 })
+    head: new THREE.MeshBasicMaterial({ color: JOINT_COLOR.head, depthTest: false, transparent: true, opacity: 0.95 }),
+    tail: new THREE.MeshBasicMaterial({ color: JOINT_COLOR.tail, depthTest: false, transparent: true, opacity: 0.95 })
   };
   const handleGeo = new THREE.SphereGeometry(1, 14, 10);
-  const headMesh = new THREE.Mesh(handleGeo, handleMat.head);
-  const tailMesh = new THREE.Mesh(handleGeo, handleMat.tail);
-  for (const m of [headMesh, tailMesh]) {
+  const ends = {
+    head: new THREE.Mesh(handleGeo, handleMat.head),
+    tail: new THREE.Mesh(handleGeo, handleMat.tail)
+  };
+  for (const m of Object.values(ends)) {
     m.renderOrder = 30;
     m.visible = false;
     handleGroup.add(m);
   }
 
-  // ---------- gizmo, trail, last-touch dot ----------
+  // ---------- body glow ----------
+  const glowMat = new THREE.MeshBasicMaterial({ color: GLOW_COLOR, transparent: true, opacity: 0.8, depthTest: false });
+  const bodyGlow = new THREE.Mesh(new THREE.BufferGeometry(), glowMat);
+  bodyGlow.renderOrder = 12;
+  bodyGlow.visible = false;
+  scene.add(bodyGlow);
+  let glowBody = null;       // { armId, boneId } while the body glows
+  let glowUntil = 0;         // time (ms) when the body glow ends
+  let jointGlow = { end: null, until: 0 };
+  let revealAt = 0;          // gizmo stays hidden until this time (ms) after a body press
+
+  // ---------- gizmo and trail ----------
   const moveGizmo = createMoveGizmo({ scene });
   const rotateGizmo = createRotateGizmo({ scene });
   const trail = createTrail();
 
-  const indicatorMat = new THREE.MeshBasicMaterial({ color: 0xff4d6d, depthTest: false, transparent: true, opacity: 0.95 });
-  const indicatorGeo = new THREE.SphereGeometry(1, 10, 8);
-  const indicator = new THREE.Mesh(indicatorGeo, indicatorMat);
-  indicator.name = 'TouchDot';
-  indicator.renderOrder = 35;
-  indicator.visible = false;
-  scene.add(indicator);
-  let touchPoint = null;
-
   let drag = null;       // active gesture
   let pointers = 0;      // active pointer count (a second finger hands the gesture to the camera)
   let gestureSeq = 0;
+  let pendingMove = null;
+  let raf = 0;
 
   // ---------- targets ----------
 
@@ -89,9 +99,12 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     return store.getState().armatures.find((a) => a.id === armId);
   }
 
-  // Middle of the bone in the current pose (where the move arrows sit).
-  function bodyMiddle(target) {
-    const posed = solveArmature(target.arm).get(target.bone.id).posed;
+  // Ends of a bone in the current pose (where the bone is drawn).
+  function posedEnds(arm, bone) {
+    return solveArmature(arm).get(bone.id).posed;
+  }
+
+  function middleOf(posed) {
     return vscale(vadd(posed.head, posed.tail), 0.5);
   }
 
@@ -114,41 +127,77 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     return h / Math.max(rect.height, 1);
   }
 
+  function gizmoVisible() {
+    return !(drag && drag.kind === 'handle') && performance.now() >= revealAt;
+  }
+
   function placeGizmos() {
     const target = editTarget();
-    if (!target || (drag && drag.kind === 'handle')) {
+    if (!target || !gizmoVisible()) {
       moveGizmo.hide();
       rotateGizmo.hide();
-      indicator.visible = false;
       return;
     }
-    const mid = bodyMiddle(target);
-    moveGizmo.show(mid, worldPerPixel(mid));
-    const solved = solveArmature(target.arm);
-    const center = pivotWorld(target.arm, target.bone.id, solved);
-    rotateGizmo.show({ center, worldPerPx: worldPerPixel(center), ...cameraAxes() });
-    indicator.visible = touchPoint != null;
+    const solvedBone = solveArmature(target.arm).get(target.bone.id);
+    const mid = middleOf(solvedBone.posed);
+    const wpp = worldPerPixel(mid);
+    const axes = gizmoAxes(solvedBone);
+    moveGizmo.show(mid, wpp, axes);
+    rotateGizmo.show({ center: mid, worldPerPx: wpp, axes, ...cameraAxes() });
   }
 
   function placeHandles() {
     const target = editTarget();
     if (!target) {
-      headMesh.visible = tailMesh.visible = false;
+      ends.head.visible = ends.tail.visible = false;
       return;
     }
-    const { bone } = target;
-    for (const [mesh, p] of [[headMesh, bone.head], [tailMesh, bone.tail]]) {
+    const posed = posedEnds(target.arm, target.bone);
+    const t = performance.now();
+    for (const end of ['head', 'tail']) {
+      const mesh = ends[end];
+      const p = posed[end];
       mesh.visible = true;
       mesh.position.set(p[0], p[1], p[2]);
       mesh.scale.setScalar(HANDLE_RADIUS_PX * worldPerPixel(p));
+      const glowing = (drag && drag.kind === 'handle' && drag.end === end) || (jointGlow.end === end && t < jointGlow.until);
+      mesh.material.color.setHex(glowing ? GLOW_COLOR : JOINT_COLOR[end]);
     }
+  }
+
+  // The body glow: the selected bone's shape in white for a moment after a press on the body.
+  function placeBodyGlow() {
+    const t = performance.now();
+    const target = glowBody && currentArm(glowBody.armId);
+    const bone = target && target.bones.find((b) => b.id === glowBody.boneId);
+    if (!bone || t >= glowUntil || store.getMode() !== 'edit') {
+      bodyGlow.visible = false;
+      return;
+    }
+    const p = posedEnds(target, bone);
+    bodyGlow.geometry.dispose();
+    bodyGlow.geometry = boneGeometry(p.head, p.tail);
+    bodyGlow.visible = true;
+  }
+
+  // The purple line: from the middle at the start of the drag to the middle now.
+  function placeTrail() {
+    if (!drag || !drag.trailFrom) {
+      trail.stop();
+      return;
+    }
+    const arm = currentArm(drag.armId);
+    const bone = arm?.bones.find((b) => b.id === drag.boneId);
+    if (!bone) return;
+    trail.show(drag.trailFrom, toScreen(middleOf(posedEnds(arm, bone))));
   }
 
   // Keep everything a constant size on screen as the camera moves.
   const unsubFrame = viewport.onFrame(() => {
     placeGizmos();
     placeHandles();
-    if (indicator.visible && touchPoint) indicator.scale.setScalar(INDICATOR_PX * worldPerPixel(touchPoint));
+    placeBodyGlow();
+    placeTrail();
   });
   const unsubStore = store.subscribe(() => { placeHandles(); placeGizmos(); });
   placeHandles();
@@ -196,16 +245,6 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     return Math.hypot(px - (a.x + abx * t), py - (a.y + aby * t));
   }
 
-  // Sets the red last-touch dot where the finger is, on the plane through the bone's middle.
-  function touchAt(clientX, clientY, target) {
-    const p = planePoint(clientX, clientY, bodyMiddle(target));
-    if (!p) return;
-    touchPoint = p;
-    indicator.position.set(p[0], p[1], p[2]);
-    indicator.scale.setScalar(INDICATOR_PX * worldPerPixel(p));
-    indicator.visible = true;
-  }
-
   // Which part of the gizmo is being dragged: the other gizmo fades while one is active.
   function setBusy(kind) {
     moveGizmo.setBusy(kind === 'rotate');
@@ -220,8 +259,9 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     if (target) {
       const { arm, bone } = target;
       // Joints first: they must always work.
+      const posed = posedEnds(arm, bone);
       for (const end of ['head', 'tail']) {
-        const s = toScreen(bone[end]);
+        const s = toScreen(posed[end]);
         if (Math.hypot(clientX - s.x, clientY - s.y) <= HANDLE_PX) {
           return { kind: 'handle', end, armId: arm.id, boneId: bone.id };
         }
@@ -235,9 +275,11 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     const sel = store.getSelection();
     const arm = store.getState().armatures.find((a) => a.id === sel.armatureId);
     if (!arm) return null;
+    const solved = solveArmature(arm);
     let best = null;
     for (const bone of arm.bones) {
-      const a = toScreen(bone.head), b = toScreen(bone.tail);
+      const p = solved.get(bone.id).posed;
+      const a = toScreen(p.head), b = toScreen(p.tail);
       const d = distToSegment(clientX, clientY, a, b);
       if (d <= BODY_PX && (!best || d < best.d)) best = { d, bone };
     }
@@ -255,37 +297,48 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     if (sel.activeBoneId !== hit.boneId || sel.armatureId !== hit.armId) {
       store.selectBone(hit.armId, hit.boneId);
     }
-    if (hit.kind === 'body') return false;
 
     const arm = currentArm(hit.armId);
     const bone = arm.bones.find((b) => b.id === hit.boneId);
+
+    if (hit.kind === 'body') {
+      // Glow the body for a moment; the gizmo appears when the glow ends.
+      glowBody = { armId: hit.armId, boneId: hit.boneId };
+      glowUntil = performance.now() + FLASH_MS;
+      revealAt = glowUntil;
+      return false;
+    }
+
     const gesture = `drag-${++gestureSeq}`;
-    const target = { arm, bone };
+    const posed = posedEnds(arm, bone);
 
     if (hit.kind === 'handle') {
-      drag = { kind: 'handle', armId: hit.armId, boneId: hit.boneId, end: hit.end, origin: bone[hit.end].slice(), gesture };
+      // The joint moves by the finger's movement; the bone's rest point shifts by the same amount.
+      drag = {
+        kind: 'handle', armId: hit.armId, boneId: hit.boneId, end: hit.end,
+        origin: posed[hit.end].slice(), startRest: bone[hit.end].slice(), gesture
+      };
       return true;
     }
 
+    const trailFrom = toScreen(middleOf(posed));
     if (hit.kind === 'move') {
       const session = moveGizmo.begin(hit.handle, rayAt(e.clientX, e.clientY), viewNormal());
       if (!session) return false;
-      drag = { kind: 'move', armId: hit.armId, boneId: hit.boneId, session, gesture };
+      drag = { kind: 'move', armId: hit.armId, boneId: hit.boneId, session, gesture, trailFrom };
     } else if (hit.kind === 'rotate') {
       const pointer = { x: e.clientX, y: e.clientY };
       const session = rotateGizmo.begin(hit.part, rayAt(e.clientX, e.clientY), pointer, toScreen);
       if (!session) return false;
       if (hit.part === 'scale') {
-        drag = { kind: 'scale', armId: hit.armId, boneId: hit.boneId, session, head0: bone.head.slice(), tail0: bone.tail.slice(), gesture };
+        drag = { kind: 'scale', armId: hit.armId, boneId: hit.boneId, session, head0: bone.head.slice(), tail0: bone.tail.slice(), gesture, trailFrom };
       } else {
-        drag = { kind: 'turn', armId: hit.armId, boneId: hit.boneId, session, gesture };
+        drag = { kind: 'turn', armId: hit.armId, boneId: hit.boneId, session, gesture, trailFrom };
       }
     } else {
       return false;
     }
     setBusy(drag.kind === 'move' ? 'move' : 'rotate');
-    touchAt(e.clientX, e.clientY, target);
-    trail.start(e.clientX, e.clientY);
     return true;
   }
 
@@ -295,7 +348,8 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       if (drag.kind === 'handle') {
         const p = planePoint(e.clientX, e.clientY, drag.origin);
         if (!p) return;
-        store.setBonePoints(drag.armId, drag.boneId, { [drag.end]: p }, drag.gesture);
+        const next = vadd(drag.startRest, vsub(p, drag.origin));
+        store.setBonePoints(drag.armId, drag.boneId, { [drag.end]: next }, drag.gesture);
       } else if (drag.kind === 'move') {
         const delta = moveGizmo.update(drag.session, rayAt(e.clientX, e.clientY));
         if (delta) store.moveBone(drag.armId, drag.boneId, delta, drag.gesture);
@@ -324,6 +378,7 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     pendingMove = null;
     if (drag.kind === 'move') moveGizmo.end();
     if (drag.kind === 'turn' || drag.kind === 'scale') rotateGizmo.end();
+    if (drag.kind === 'handle') jointGlow = { end: drag.end, until: performance.now() + FLASH_MS };
     setBusy(null);
     trail.stop();
     drag = null;
@@ -351,11 +406,8 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
 
   // Pointer moves arrive faster than the screen refreshes. Keep only the latest position and
   // apply it once per frame: one store update and one redraw per frame instead of per event.
-  let pendingMove = null;
-  let raf = 0;
   function onMove(e) {
     if (!drag) return;
-    if (drag.kind !== 'handle') trail.add(e.clientX, e.clientY);
     pendingMove = { clientX: e.clientX, clientY: e.clientY };
     if (!raf) {
       raf = requestAnimationFrame(() => {
@@ -388,9 +440,9 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       moveGizmo.dispose();
       rotateGizmo.dispose();
       trail.dispose();
-      scene.remove(indicator);
-      indicatorGeo.dispose();
-      indicatorMat.dispose();
+      scene.remove(bodyGlow);
+      bodyGlow.geometry.dispose();
+      glowMat.dispose();
       scene.remove(handleGroup);
       handleGeo.dispose();
       handleMat.head.dispose();

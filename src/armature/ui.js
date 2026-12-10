@@ -45,8 +45,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     poseZ: $('poseZ'),
     resetPoseBtn: $('resetPoseBtn'),
     showPoseNumbers: $('showPoseNumbers'),
-    showLabels: $('showLabels'),
-    showAxes: $('showAxes')
+    showLabels: $('showLabels')
   };
 
   let placing = null; // { armId, parentId, stage: 'head' | 'tail', head }
@@ -221,7 +220,6 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
       usePose: true   // rotations happen in edit mode now, so the overlay always shows the posed bones
     });
     view.setShowLabels(el.showLabels.checked);
-    view.setShowAxes(el.showAxes.checked);
   }
 
   // ---------- touch: tap vs drag ----------
@@ -475,7 +473,6 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
   el.showPoseNumbers.addEventListener('change', render);
 
   el.showLabels.addEventListener('change', render);
-  el.showAxes.addEventListener('change', render);
 
   // ---------- wiring ----------
 

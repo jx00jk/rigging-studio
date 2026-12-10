@@ -32,6 +32,18 @@ export function pivotWorld(armature, boneId, solved = solveArmature(armature)) {
   return transformPoint(f.W, f.pivotLocal);
 }
 
+// The bone's own axes in world space, as unit vectors {x, y, z}. The gizmo is drawn along them,
+// so it turns with the bone. y runs along the bone (the rest frame's +Y).
+export function gizmoAxes(solvedBone) {
+  const m = solvedBone.matrix;
+  const unit = (i) => {
+    const v = [m[i], m[i + 1], m[i + 2]];
+    const l = Math.hypot(v[0], v[1], v[2]) || 1;
+    return [v[0] / l, v[1] / l, v[2] / l];
+  };
+  return { x: unit(0), y: unit(4), z: unit(8) };
+}
+
 // Pose (rotation + translation) after turning the bone by the world rotation Rd about its pivot.
 export function turnedPose(armature, boneId, Rd, solved = solveArmature(armature)) {
   const f = boneFrames(armature, solved, boneId);

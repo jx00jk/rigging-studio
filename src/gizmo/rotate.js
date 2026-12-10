@@ -1,12 +1,13 @@
 // Rotate gizmo for bones, in the style of Nomad Sculpt.
 //
 // Parts (ids):
-//   'x' 'y' 'z'  coloured arcs with an arrow: turn the bone around that world axis
-//   'view'       dark arc, no arrow: turns the bone around the axis pointing at the viewer
+//   'x' 'y' 'z'  coloured arcs: turn the bone around the bone's own axis of that name
+//   'view'       dark arc: turns the bone around the axis pointing at the viewer
 //   'scale'      orange outer ring: scales the bone about its middle (pull out = bigger, in = smaller)
 //
-// Arcs are drawn as thin tubes, so an arc seen edge-on stays visible and can still be grabbed.
-// Arcs facing the viewer fade a little. A part being dragged turns yellow and draws a yellow arc.
+// The arcs use the same axes as the move arrows (show() takes them from the bone), so the whole
+// gizmo turns with the bone. Arcs are thin tubes, so an arc seen edge-on stays visible and can still
+// be grabbed. Arcs facing the viewer fade a little. A part being dragged turns yellow.
 //
 // This module draws and computes only. direct.js owns the pointer and applies the results.
 
@@ -14,23 +15,20 @@ import * as THREE from 'three';
 import { rayPlaneHit, distanceToSegment, dot, sub, add, scale } from './geometry.js';
 import { axisTurn } from './rotate-math.js';
 
-export const AXIS = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
-// Ring basis: e1 x e2 = axis, so a positive angle is a right-hand turn about the axis.
-const BASIS = { x: { e1: [0, 1, 0], e2: [0, 0, 1] }, y: { e1: [0, 0, 1], e2: [1, 0, 0] }, z: { e1: [1, 0, 0], e2: [0, 1, 0] } };
-const COLOR = { x: 0xe0555a, y: 0x5cc96a, z: 0x5a8ff0, view: 0x6f6f6f, scale: 0xc98a5a };
+// Colours match the move arrows (move.js).
+const COLOR = { x: 0xf06a62, y: 0x9dff8e, z: 0x8c9cff, view: 0x3a3f46, scale: 0xc1855a };
 const ACTIVE_COLOR = 0xffd23f;
 const DIMMED_OPACITY = 0.2;
-const RADIUS = { x: 1, y: 1, z: 1, view: 1, scale: 1.25 };   // in gizmo units
+const RADIUS = { x: 1, y: 1, z: 1, view: 1, scale: 1.25 };   // in gizmo units (1 = ring radius on screen)
 const RING_IDS = ['x', 'y', 'z', 'view', 'scale'];
-const ARROW_IDS = ['x', 'y', 'z'];
-const TUBE = 0.022;          // arc thickness in gizmo units
+const TUBE = 0.02;           // arc thickness in gizmo units
 const ARC_SEGMENTS = 128;
 const MIN_SCALE = 0.1;
 const MAX_SCALE = 10;
 const MIN_PX = 20;           // pull distance treated as the start of a scale drag
 
 export const DEFAULT_ROTATE_STYLE = {
-  sizePx: 78,       // ring radius on screen
+  sizePx: 78,       // ring radius on screen (same as the move gizmo)
   opacity: 0.95,    // arc opacity when idle (faces the viewer fade a little more)
   hitPx: 22         // touch distance that grabs an arc
 };
@@ -48,7 +46,6 @@ export function createRotateGizmo({ scene }) {
 
   const torusGeo = {};
   for (const id of RING_IDS) torusGeo[id] = new THREE.TorusGeometry(1, TUBE, 8, ARC_SEGMENTS);
-  const coneGeo = new THREE.ConeGeometry(0.07, 0.18, 10);
 
   const parts = {};   // id -> { mesh, mat, base }
   for (const id of RING_IDS) {
@@ -57,25 +54,22 @@ export function createRotateGizmo({ scene }) {
     mesh.name = `Rotate-${id}`;
     mesh.renderOrder = 30;
     mesh.scale.setScalar(RADIUS[id]);
-    if (ARROW_IDS.includes(id)) {
-      // Arrow at the arc's start, pointing along the direction of a positive turn (+y in ring space).
-      const arrow = new THREE.Mesh(coneGeo, mat);
-      arrow.position.set(1, 0, 0);
-      arrow.renderOrder = 30;
-      mesh.add(arrow);
-    }
     group.add(mesh);
     parts[id] = { mesh, mat, base: COLOR[id] };
   }
 
-  let cur = null;          // last frame: { center, worldPerPx, camRight, camUp, toward }
+  let cur = null;          // last frame: { center, worldPerPx, camRight, camUp, toward, axes }
   let activeId = null;     // part being dragged by this gizmo
   let busy = false;        // a part of the move gizmo is being dragged
   let arcMesh = null;      // yellow arc drawn during a drag
 
+  // Ring basis (e1, e2, axis) with e1 x e2 = axis, so a positive angle is a right-hand turn.
   function basisFor(id, frame) {
     if (id === 'view' || id === 'scale') return { e1: frame.camRight, e2: frame.camUp, axis: frame.toward };
-    return { e1: BASIS[id].e1, e2: BASIS[id].e2, axis: AXIS[id] };
+    const a = frame.axes;
+    if (id === 'x') return { e1: a.y, e2: a.z, axis: a.x };
+    if (id === 'y') return { e1: a.z, e2: a.x, axis: a.y };
+    return { e1: a.x, e2: a.y, axis: a.z };
   }
 
   function refreshColours() {
@@ -120,11 +114,10 @@ export function createRotateGizmo({ scene }) {
     arcMesh.renderOrder = 33;
     const b = basisFor(id, cur);
     arcMesh.quaternion.setFromRotationMatrix(basisMatrix(b.e1, b.e2, b.axis));
-    arcMesh.scale.setScalar(1);
     group.add(arcMesh);
   }
 
-  // `frame` = { center, worldPerPx, camRight, camUp, toward }. Called every frame and after edits.
+  // `frame` = { center, worldPerPx, camRight, camUp, toward, axes }. Called every frame and after edits.
   function show(frame) {
     cur = frame;
     group.visible = true;
@@ -240,7 +233,6 @@ export function createRotateGizmo({ scene }) {
       torusGeo[id].dispose();
       parts[id].mat.dispose();
     }
-    coneGeo.dispose();
     clearArc();
   }
 

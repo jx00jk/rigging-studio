@@ -13,7 +13,7 @@ const COLOR = {
 };
 
 // Octahedral bone shape from head to tail (the familiar rigging look).
-function boneGeometry(head, tail) {
+export function boneGeometry(head, tail) {
   const d = vsub(tail, head);
   const L = Math.hypot(d[0], d[1], d[2]);
   const dir = vnorm(d);
@@ -53,16 +53,12 @@ export function createArmatureView(viewport, container) {
   root.name = 'ArmatureRoot';
   viewport.scene.add(root);
 
-  const axesGroup = new THREE.Group();
-  viewport.scene.add(axesGroup);
-
   const labelLayer = document.createElement('div');
   labelLayer.className = 'bone-labels';
   container.appendChild(labelLayer);
 
   let labels = [];          // { el, boneId, point }
   let showLabels = true;
-  let showAxes = true;
   let lastOptions = null;
   let lastState = null;
   const raycaster = new THREE.Raycaster();
@@ -93,7 +89,6 @@ export function createArmatureView(viewport, container) {
     lastOptions = options;
     lastState = state;
     clearGroup(root);
-    clearGroup(axesGroup);
     const entries = [];
 
     for (const arm of state.armatures) {
@@ -131,25 +126,6 @@ export function createArmatureView(viewport, container) {
           root.add(j);
         }
 
-        if (showAxes && selected) {
-          const L = boneLength(bone);
-          const m = s.matrix;
-          const o = [m[12], m[13], m[14]];
-          const size = L * 0.35;
-          const axes = [
-            { dir: [m[0], m[1], m[2]], color: 0xff4d4d },
-            { dir: [m[4], m[5], m[6]], color: 0x4dff74 },
-            { dir: [m[8], m[9], m[10]], color: 0x4d8dff }
-          ];
-          for (const ax of axes) {
-            const end = [o[0] + ax.dir[0] * size, o[1] + ax.dir[1] * size, o[2] + ax.dir[2] * size];
-            const g = new THREE.BufferGeometry().setFromPoints([
-              new THREE.Vector3(...o), new THREE.Vector3(...end)
-            ]);
-            axesGroup.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: ax.color, depthTest: false })));
-          }
-        }
-
         const mid = [(pts.head[0] + pts.tail[0]) / 2, (pts.head[1] + pts.tail[1]) / 2, (pts.head[2] + pts.tail[2]) / 2];
         entries.push({ name: bone.name, point: mid, selected });
       }
@@ -177,10 +153,6 @@ export function createArmatureView(viewport, container) {
     setShowLabels(on) {
       showLabels = !!on;
       labelLayer.hidden = !showLabels;
-    },
-    setShowAxes(on) {
-      showAxes = !!on;
-      this.refresh();
     },
     refresh() {
       if (lastState && lastOptions) sync(lastState, lastOptions);
@@ -213,9 +185,7 @@ export function createArmatureView(viewport, container) {
     dispose() {
       unsubscribe();
       clearGroup(root);
-      clearGroup(axesGroup);
       viewport.scene.remove(root);
-      viewport.scene.remove(axesGroup);
       labelLayer.remove();
     }
   };

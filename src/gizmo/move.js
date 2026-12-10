@@ -1,40 +1,43 @@
-// Move gizmo: three axis arrows, three plane handles and one free handle, drawn at a point.
+// Move gizmo (Nomad style): one straight arrow per axis with a diamond tip, three plane squares and
+// a centre disk. Drawn at a point and turned to the bone's own axes.
 //
 // This module draws the gizmo and turns a drag into a world-space delta. It does not touch the
 // store and does not read pointer events. direct.js owns pointer input and applies the deltas.
 //
 // Handles (ids):
-//   'x' | 'y' | 'z'    arrows: slide along that world axis
+//   'x' | 'y' | 'z'    arrows: slide along that axis (the axis is given by show())
 //   'xy' | 'yz' | 'zx' squares: slide inside that plane
-//   'free'             centre dot: slide freely in the plane facing the camera
+//   'free'             centre disk: slide freely in the plane facing the camera
 
 import * as THREE from 'three';
 import { closestParamOnLine, rayPlaneHit, distanceToSegment, add, sub, scale, len } from './geometry.js';
 
-export const AXIS = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 // Each plane is spanned by two axes, with the third one as its normal.
 export const PLANES = {
   xy: { u: 'x', v: 'y', n: 'z' },
   yz: { u: 'y', v: 'z', n: 'x' },
   zx: { u: 'z', v: 'x', n: 'y' }
 };
-const COLOR = { x: 0xe0555a, y: 0x5cc96a, z: 0x5a8ff0, free: 0x9c6b4b };  // free disk is brown, as in Nomad
+// Colours follow the rotate gizmo's arcs, so an arrow and its arc match.
+export const COLOR = { x: 0xf06a62, y: 0x9dff8e, z: 0x8c9cff, free: 0xa0705a };
 const FREE_OPACITY = 0.55;
-const ACTIVE_COLOR = 0xffd23f;   // the handle being dragged turns yellow, as in Nomad
-const DIMMED_OPACITY = 0.2;       // other handles fade while one is dragged
+const ACTIVE_COLOR = 0xffd23f;   // the handle being dragged turns yellow
+const DIMMED_OPACITY = 0.2;      // other handles fade while one is dragged
+const ARROW_LENGTH = 1.3;        // arrow shaft length, in gizmo units (1 unit = ring radius)
+const TIP_START = 1.3;           // diamond tip sits beyond the ring, so it is outside the arc
+const TIP_LENGTH = 0.22;
 
 // Sizes are in screen pixels, so the gizmo keeps the same size on any zoom level.
-// Phone defaults are larger than a desktop tool would use, so a finger can hit them.
 export const DEFAULT_STYLE = {
-  sizePx: 72,       // arrow length
-  thickness: 1,     // multiplier for arrow shaft and plane size
+  sizePx: 78,       // ring radius on screen; arrows scale with it
+  thickness: 1,     // multiplier for shaft and plane size
   opacity: 0.95,    // handle opacity when idle
-  hitPx: 28         // touch radius that grabs a handle
+  hitPx: 26         // touch radius that grabs a handle
 };
 
 const AXIS_INDEX = { x: 0, y: 1, z: 2 };
-const PLANE_OFFSET = 0.32;  // plane squares sit this far along each axis (in gizmo units)
-const PLANE_SIZE = 0.22;
+const PLANE_OFFSET = 0.35;  // plane squares sit this far along each of their two axes (gizmo units)
+const PLANE_SIZE = 0.2;
 
 export function createMoveGizmo({ scene }) {
   const style = { ...DEFAULT_STYLE };
@@ -43,8 +46,11 @@ export function createMoveGizmo({ scene }) {
   group.visible = false;
   scene.add(group);
 
-  const shaftGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.8, 8);
-  const tipGeo = new THREE.ConeGeometry(0.075, 0.2, 10);
+  // Axes of the bone (world unit vectors). Set by show().
+  let axes = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+
+  const shaftGeo = new THREE.CylinderGeometry(0.022, 0.022, 1, 8);
+  const tipGeo = new THREE.OctahedronGeometry(1, 0);      // diamond
   const planeGeo = new THREE.PlaneGeometry(PLANE_SIZE, PLANE_SIZE);
   const freeGeo = new THREE.SphereGeometry(0.2, 18, 12);
 
@@ -58,12 +64,14 @@ export function createMoveGizmo({ scene }) {
     const mat = makeMat(COLOR[k]);
     const g = new THREE.Group();
     g.name = `Move-${k}`;
+    // shaft from the centre to ARROW_LENGTH along +Y of the arrow's own group
     const shaft = new THREE.Mesh(shaftGeo, mat);
-    shaft.position.y = 0.4;
+    shaft.position.y = ARROW_LENGTH / 2;
+    shaft.scale.set(style.thickness, ARROW_LENGTH, style.thickness);
     const tip = new THREE.Mesh(tipGeo, mat);
-    tip.position.y = 0.9;
+    tip.position.y = TIP_START + TIP_LENGTH / 2;
+    tip.scale.set(0.08, TIP_LENGTH / 2, 0.08);
     g.add(shaft, tip);
-    g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...AXIS[k]));
     g.renderOrder = 30;
     group.add(g);
     handles[k] = { object: g, mats: [mat], base: COLOR[k] };
@@ -73,11 +81,6 @@ export function createMoveGizmo({ scene }) {
     const mat = makeMat(COLOR[def.n]);
     mat.side = THREE.DoubleSide;
     const m = new THREE.Mesh(planeGeo, mat);
-    const off = [0, 0, 0];
-    off[AXIS_INDEX[def.u]] = PLANE_OFFSET;
-    off[AXIS_INDEX[def.v]] = PLANE_OFFSET;
-    m.position.set(...off);
-    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...AXIS[def.n]));
     m.renderOrder = 30;
     group.add(m);
     handles[id] = { object: m, mats: [mat], base: COLOR[def.n] };
@@ -94,22 +97,30 @@ export function createMoveGizmo({ scene }) {
   let origin = [0, 0, 0];
   let unitsPerPx = 0;      // world units per screen pixel at the gizmo's origin
   let activeId = null;
-  let busy = false;        // a part of the other gizmo is being dragged
+  let busy = false;        // a part of the rotate gizmo is being dragged
 
-  // Position the gizmo at `point` and size it so it stays `style.sizePx` on screen.
-  function show(point, worldPerPx) {
+  // Unit vector of an axis in world space.
+  function axisOf(k) { return axes[k]; }
+
+  // Position the gizmo at `point`, turned to `frameAxes` = {x, y, z} (world unit vectors of the bone).
+  function show(point, worldPerPx, frameAxes) {
     origin = point.slice();
     unitsPerPx = worldPerPx;
+    if (frameAxes) axes = frameAxes;
     group.visible = true;
     group.position.set(...origin);
     group.scale.setScalar(style.sizePx * worldPerPx);
-    // Thickness multiplies the shaft and plane squares on top of the overall size.
+    const yAxis = new THREE.Vector3(0, 1, 0);
     for (const k of ['x', 'y', 'z']) {
-      const obj = handles[k].object;
-      obj.children[0].scale.set(style.thickness, 1, style.thickness);
-      obj.children[1].scale.set(style.thickness, 1, style.thickness);
+      handles[k].object.quaternion.setFromUnitVectors(yAxis, new THREE.Vector3(...axes[k]));
     }
-    for (const id of Object.keys(PLANES)) handles[id].object.scale.setScalar(style.thickness);
+    for (const [id, def] of Object.entries(PLANES)) {
+      const m = handles[id].object;
+      const off = add(scale(axes[def.u], PLANE_OFFSET), scale(axes[def.v], PLANE_OFFSET));
+      m.position.set(...off);
+      const zAxis = new THREE.Vector3(0, 0, 1);
+      m.quaternion.setFromUnitVectors(zAxis, new THREE.Vector3(...axes[def.n]));
+    }
     refreshColours();
   }
 
@@ -144,7 +155,7 @@ export function createMoveGizmo({ scene }) {
   }
 
   // Pick the handle under the pointer. `toScreen(worldPoint)` returns {x, y} in client pixels.
-  // Priority when several are close: free > planes > axes, so the centre is easy to grab.
+  // Priority when several are close: free > planes > arrows, so the centre is easy to grab.
   function pick(clientX, clientY, toScreen) {
     if (!group.visible) return null;
     const p = { x: clientX, y: clientY };
@@ -156,18 +167,16 @@ export function createMoveGizmo({ scene }) {
         best = { id, dist, priority };
       }
     };
-    consider('free', Math.hypot(p.x - toScreen(origin).x, p.y - toScreen(origin).y), 0);
+    const c0 = toScreen(origin);
+    consider('free', Math.hypot(p.x - c0.x, p.y - c0.y), 0);
     for (const [id, def] of Object.entries(PLANES)) {
-      const off = [0, 0, 0];
-      off[AXIS_INDEX[def.u]] = PLANE_OFFSET * L;
-      off[AXIS_INDEX[def.v]] = PLANE_OFFSET * L;
+      const off = add(scale(axes[def.u], PLANE_OFFSET * L), scale(axes[def.v], PLANE_OFFSET * L));
       const c = toScreen(add(origin, off));
       consider(id, Math.hypot(p.x - c.x, p.y - c.y), 1);
     }
-    const a = toScreen(origin);
     for (const k of ['x', 'y', 'z']) {
-      const tip = toScreen(add(origin, scale(AXIS[k], L)));
-      consider(k, distanceToSegment(p, a, tip), 2);
+      const tip = toScreen(add(origin, scale(axisOf(k), TIP_START * L + TIP_LENGTH * L)));
+      consider(k, distanceToSegment(p, c0, tip), 2);
     }
     return best ? best.id : null;
   }
@@ -176,17 +185,16 @@ export function createMoveGizmo({ scene }) {
   // `viewNormal` is the camera's forward direction, used by the free handle.
   // The drag plane or axis is fixed at the gizmo origin when the drag starts.
   function begin(id, ray, viewNormal) {
-    const r0 = ray;
     const session = { id, origin: origin.slice(), last: null, viewNormal };
     if (id === 'free' || PLANES[id]) {
-      const n = id === 'free' ? viewNormal : AXIS[PLANES[id].n];
+      const n = id === 'free' ? viewNormal : axisOf(PLANES[id].n);
       session.normal = n;
-      const p0 = rayPlaneHit(r0.origin, r0.dir, session.origin, n);
+      const p0 = rayPlaneHit(ray.origin, ray.dir, session.origin, n);
       if (!p0) return null;
       session.last = p0;
     } else {
-      session.axis = AXIS[id];
-      const s0 = closestParamOnLine(r0.origin, r0.dir, session.origin, session.axis);
+      session.axis = axisOf(id);
+      const s0 = closestParamOnLine(ray.origin, ray.dir, session.origin, session.axis);
       if (s0 === null) return null;
       session.last = s0;
     }
@@ -228,4 +236,3 @@ export function createMoveGizmo({ scene }) {
 
   return { show, hide, setStyle, setBusy, pick, begin, update, end, dispose, get style() { return style; }, get visible() { return group.visible; } };
 }
-
