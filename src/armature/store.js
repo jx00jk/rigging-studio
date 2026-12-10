@@ -2,6 +2,7 @@
 // Every mutation goes through commit(), which validates the result, records
 // undo history, and notifies listeners. Selection and mode are not undoable.
 
+import { solveJointDrag } from './joint.js';
 import { MIN_BONE_LENGTH, boneLength, boneDirection, restFrame, poseQuat, solveArmature } from './skeleton.js';
 import { qFromEulerDeg as qFromEulerDegLocal, qrotate as qrotateLocal, eulerDegFromQuat, qnorm, qFromMatrix, compose, mmul, rigidInverse, transformPoint } from './math.js';
 
@@ -430,11 +431,20 @@ export function createArmatureStore(initial = null) {
       });
     },
 
-    setBonePoints(armId, boneId, { head, tail }, gesture = null) {
+    // Moves one joint (end = 'head' | 'tail') so it lands on `target` in the posed scene, while the other
+    // end stays put in the posed scene. Bones joined to this joint move with it, so the joint stays connected.
+    dragJoint(armId, boneId, end, target, gesture = null) {
       commit((s) => {
-        const bone = findBone(findArmature(s, armId), boneId);
-        if (head) bone.head = [...head];
-        if (tail) bone.tail = [...tail];
+        const arm = findArmature(s, armId);
+        const bone = findBone(arm, boneId);
+        const solved = solveJointDrag(arm, boneId, end, target);
+        if (!solved) throw new ArmatureError('jointUnsolvable', 'joint cannot reach this point');
+        bone.head = solved.head;
+        bone.tail = solved.tail;
+        for (const l of solved.links) {
+          const other = findBone(arm, l.id);
+          other[l.end] = [...l.point];
+        }
       }, gesture);
     },
 
@@ -571,6 +581,17 @@ export function createArmatureStore(initial = null) {
     resetPivot(armId, boneId) {
       commit((s) => {
         findBone(findArmature(s, armId), boneId).pivot = null;
+      });
+    },
+
+    // True when any bone is turned or moved away from its rest pose.
+    isPosed(armId) {
+      const arm = findArmature(state, armId);
+      return arm.bones.some((b) => {
+        const q = b.rot || [0, 0, 0, 1];
+        const s = b.poseShift || [0, 0, 0];
+        const turned = Math.abs(q[0]) + Math.abs(q[1]) + Math.abs(q[2]) > 1e-9 || Math.abs(q[3] - 1) > 1e-9;
+        return turned || s.some((v) => Math.abs(v) > 1e-9);
       });
     },
 

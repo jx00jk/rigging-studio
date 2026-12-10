@@ -90,3 +90,14 @@ test('free rotation sign: dragging right turns the near side to the right, down 
   assert.ok(near(freeTurn(0, 10, right, up))[1] < 0, 'downward drag moves the near point to -Y');
   assert.ok(near(freeTurn(-10, 0, right, up))[0] < 0, 'leftward drag moves it to -X');
 });
+
+// qFromTo keeps the tilt of a direction that is almost exactly opposite the rest axis.
+test('qFromTo keeps a tilt near the opposite direction', async () => {
+  const { qFromTo } = await import('../src/armature/math.js');
+  const { qrotate } = await import('../src/armature/math.js');
+  const to = [1e-6, -1, 0];
+  const n = Math.hypot(...to);
+  const want = to.map((v) => v / n);
+  const got = qrotate(qFromTo([0, 1, 0], want), [0, 1, 0]);
+  closeV(got, want, 1e-9);
+});

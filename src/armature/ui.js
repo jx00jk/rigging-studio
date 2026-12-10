@@ -236,6 +236,9 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
       ? mode !== 'edit' || !activeBone || !el.showPoseNumbers.checked
       : mode !== 'pose' || !activeBone;
     el.showPoseNumbers.closest('label').hidden = !gizmoOn;
+    // Reset is reachable in any mode while the character is posed (the bind error points here).
+    const posedArmId = store.getSelection().armatureId;
+    el.resetPoseBtn.disabled = !(posedArmId && store.isPosed(posedArmId));
     el.showAxes.closest('label').hidden = gizmoOn;
 
     // view

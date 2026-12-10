@@ -18,7 +18,7 @@
 // Drawing and drag maths live in ../gizmo/. This file connects them to the store and the pointer.
 
 import * as THREE from 'three';
-import { vsub, vadd, vscale } from './math.js';
+import { vadd, vscale } from './math.js';
 import { solveArmature } from './skeleton.js';
 import { boneGeometry } from './view.js';
 import { createMoveGizmo } from '../gizmo/move.js';
@@ -316,7 +316,7 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       // The joint moves by the finger's movement; the bone's rest point shifts by the same amount.
       drag = {
         kind: 'handle', armId: hit.armId, boneId: hit.boneId, end: hit.end,
-        origin: posed[hit.end].slice(), startRest: bone[hit.end].slice(), gesture
+        origin: posed[hit.end].slice(), gesture
       };
       return true;
     }
@@ -346,10 +346,10 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     if (!drag) return;
     try {
       if (drag.kind === 'handle') {
+        // The joint lands under the finger; the far end stays put in the posed scene (see joint.js).
         const p = planePoint(e.clientX, e.clientY, drag.origin);
         if (!p) return;
-        const next = vadd(drag.startRest, vsub(p, drag.origin));
-        store.setBonePoints(drag.armId, drag.boneId, { [drag.end]: next }, drag.gesture);
+        store.dragJoint(drag.armId, drag.boneId, drag.end, p, drag.gesture);
       } else if (drag.kind === 'move') {
         const delta = moveGizmo.update(drag.session, rayAt(e.clientX, e.clientY));
         if (delta) store.moveBone(drag.armId, drag.boneId, delta, drag.gesture);

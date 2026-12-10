@@ -48,18 +48,24 @@ export function qFromAxisAngle(axis, angle) {
 }
 
 // Shortest-arc rotation taking direction `from` onto direction `to`.
+// Rotation taking direction `from` onto direction `to`. Uses the half-vector s = f + t, so the scalar
+// part 1 + cos(angle) = |s|² / 2 stays accurate when the directions are nearly opposite. (The old form
+// snapped such directions to an exact 180° turn and lost the tilt, which made bones jump.)
 export function qFromTo(from, to) {
   const f = vnorm(from);
   const t = vnorm(to);
   const d = vdot(f, t);
   if (d > 1 - 1e-12) return [0, 0, 0, 1];
-  if (d < -1 + 1e-12) {
+  const s = [f[0] + t[0], f[1] + t[1], f[2] + t[2]];
+  const sLen2 = vdot(s, s);
+  if (sLen2 < 1e-24) {
+    // Exactly opposite: any axis perpendicular to f works.
     let axis = vcross([1, 0, 0], f);
     if (vlen(axis) < 1e-6) axis = vcross([0, 1, 0], f);
     return qFromAxisAngle(axis, Math.PI);
   }
   const c = vcross(f, t);
-  return qnorm([c[0], c[1], c[2], 1 + d]);
+  return qnorm([c[0], c[1], c[2], sLen2 / 2]);
 }
 
 // Euler angles in degrees, applied in X, then Y, then Z order.
