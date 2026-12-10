@@ -208,8 +208,10 @@ export function createClassicManipulation({ viewport, store, container, shouldHa
         drag.lastY = e.clientY;
         const bone = store.getState().armatures.find((a) => a.id === drag.armId).bones.find((b) => b.id === drag.boneId);
         const cur = bone.pose || [0, 0, 0];
-        // horizontal drag turns around the world up axis (Y), vertical drag tilts (X)
-        const next = [cur[0] - dy * POSE_DEG_PER_PX, cur[1] + dx * POSE_DEG_PER_PX, cur[2]];
+        // The pose is in the bone's own frame: its Y is the bone itself, so turning about Y is invisible.
+        // Vertical drag bends the bone about X and horizontal drag bends it about Z (both move the bone
+        // from its head, the pivot). Y is left alone.
+        const next = [cur[0] - dy * POSE_DEG_PER_PX, cur[1], cur[2] - dx * POSE_DEG_PER_PX];
         store.setPose(drag.armId, drag.boneId, next, drag.gesture);
       }
     } catch (err) {
