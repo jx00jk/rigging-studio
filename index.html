@@ -49,6 +49,22 @@
       <div class="armbar-row">
         <label class="check"><input type="checkbox" id="gizmoToggle" checked> <span data-i18n="arm.gizmo">gizmo</span></label>
       </div>
+      <div class="armbar-row" id="gizmoOptions">
+        <label><span data-i18n="arm.spaceLabel">المحاذاة</span>
+          <select id="gizmoSpace">
+            <option value="bone" data-i18n="arm.spaceBone">العظمة</option>
+            <option value="parent" data-i18n="arm.spaceParent">الأب</option>
+            <option value="world" data-i18n="arm.spaceWorld">العالم</option>
+          </select>
+        </label>
+        <label id="pivotRow" hidden><span data-i18n="arm.pivotLabel">المحور</span>
+          <select id="gizmoPivot">
+            <option value="middle" data-i18n="arm.pivotMiddle">المنتصف</option>
+            <option value="head" data-i18n="arm.pivotHead">الرأس</option>
+            <option value="tail" data-i18n="arm.pivotTail">الذيل</option>
+          </select>
+        </label>
+      </div>
       <div class="armbar-row">
         <button class="btn" id="armModeBtn" data-i18n="arm.mode.object">عرض</button>
         <button class="btn primary" id="armAddBtn" data-i18n="arm.add">إضافة عظمة</button>

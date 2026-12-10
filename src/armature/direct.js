@@ -20,7 +20,7 @@
 
 import * as THREE from 'three';
 import { vsub, vadd, vscale } from './math.js';
-import { solveArmature } from './skeleton.js';
+import { solveArmature, boneLength } from './skeleton.js';
 import { boneGeometry } from './view.js';
 import { createMoveGizmo } from '../gizmo/move.js';
 import { createRotateGizmo } from '../gizmo/rotate.js';
@@ -33,6 +33,22 @@ const HANDLE_RADIUS_PX = 9;    // drawn joint radius on screen
 const FLASH_MS = 260;          // how long a pressed joint or body glows
 const JOINT_COLOR = { head: 0x3fb8a8, tail: 0xf2c14e };
 const GLOW_COLOR = 0xffffff;
+const SPACE_KEY = 'rigStudio.gizmoSpace';
+const SPACES = ['bone', 'parent', 'world'];
+const WORLD_AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+
+function readSpace() {
+  try {
+    const v = localStorage.getItem(SPACE_KEY);
+    return SPACES.includes(v) ? v : 'bone';
+  } catch {
+    return 'bone';
+  }
+}
+
+function saveSpace(v) {
+  try { localStorage.setItem(SPACE_KEY, v); } catch { /* storage may be blocked; the choice still works */ }
+}
 
 export function createDirectManipulation({ viewport, store, container, shouldHandle = () => true }) {
   const camera = viewport.camera;
@@ -97,6 +113,17 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     return m === 'edit' || m === 'pose' ? selectedBone() : null;
   }
 
+  // Axes the gizmo's arrows, planes and arcs follow: the bone's own, its parent's, or the world's.
+  let space = readSpace();
+  function axesFor(arm, bone, solved) {
+    if (space === 'bone') return gizmoAxes(solved.get(bone.id));
+    if (space === 'parent' && bone.parent != null) {
+      const parent = arm.bones.find((b) => b.id === bone.parent);
+      if (parent) return gizmoAxes(solved.get(parent.id));
+    }
+    return WORLD_AXES;
+  }
+
   // Where the gizmo sits and turns: the middle in edit mode, the pivot in pose mode.
   function gizmoCentre(arm, bone, solved) {
     if (store.getMode() === 'pose') return pivotWorld(arm, bone.id, solved);
@@ -147,10 +174,9 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       return;
     }
     const solved = solveArmature(target.arm);
-    const solvedBone = solved.get(target.bone.id);
     const mid = gizmoCentre(target.arm, target.bone, solved);
     const wpp = worldPerPixel(mid);
-    const axes = gizmoAxes(solvedBone);
+    const axes = axesFor(target.arm, target.bone, solved);
     rotateGizmo.setScaleShown(store.getMode() === 'edit');
     moveGizmo.show(mid, wpp, axes);
     rotateGizmo.show({ center: mid, worldPerPx: wpp, axes, ...cameraAxes() });
@@ -453,6 +479,25 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
   window.addEventListener('pointercancel', onUp);
 
   return {
+    // Gizmo axes: 'bone' | 'parent' | 'world'. Remembered on this device.
+    setSpace(next) {
+      if (!SPACES.includes(next)) return;
+      space = next;
+      saveSpace(next);
+      placeGizmos();
+    },
+    getSpace() {
+      return space;
+    },
+    // Pose mode: the point the bone turns about, 'middle' | 'head' | 'tail' of the selected bone.
+    setPivot(choice) {
+      const target = selectedBone();
+      if (!target || store.getMode() !== 'pose') return;
+      const L = boneLength(target.bone);
+      const local = choice === 'head' ? [0, 0, 0] : choice === 'tail' ? [0, L, 0] : [0, L / 2, 0];
+      store.setPivot(target.arm.id, target.bone.id, local);
+      placeGizmos();
+    },
     dispose() {
       container.removeEventListener('pointerdown', onDown, { capture: true });
       window.removeEventListener('pointermove', onMove);
