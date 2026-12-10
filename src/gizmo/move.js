@@ -29,10 +29,10 @@ const TIP_LENGTH = 0.22;
 
 // Sizes are in screen pixels, so the gizmo keeps the same size on any zoom level.
 export const DEFAULT_STYLE = {
-  sizePx: 78,       // ring radius on screen; arrows scale with it
+  sizePx: 52,       // ring radius on screen; arrows scale with it (the app lets the user change it)
   thickness: 1,     // multiplier for shaft and plane size
   opacity: 0.95,    // handle opacity when idle
-  hitPx: 26         // touch radius that grabs a handle
+  hitPx: 18         // touch radius that grabs a handle (the centre disk too; the rotate trackball band sits just outside it)
 };
 
 const AXIS_INDEX = { x: 0, y: 1, z: 2 };

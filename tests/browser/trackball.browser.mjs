@@ -16,7 +16,8 @@ try {
   let turned = false;
   for (const ang of [0.3, 1.2, 2.2, 3.4, 4.5, 5.6]) {
     const before = await rig.snap();
-    const p = [c[0] + 34 * Math.cos(ang), c[1] + 34 * Math.sin(ang)];
+    // Band between the centre disk (18 px) and the inner edge of the ring (52 - 18 px) at the default size.
+    const p = [c[0] + 26 * Math.cos(ang), c[1] + 26 * Math.sin(ang)];
     await rig.touch(rig.dragPoints(p, 40, 24));
     const after = await rig.snap();
     const d0 = dirOf(before), d1 = dirOf(after);

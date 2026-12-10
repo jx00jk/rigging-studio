@@ -34,6 +34,10 @@ const FLASH_MS = 260;          // how long a pressed joint or body glows
 const JOINT_COLOR = { head: 0x3fb8a8, tail: 0xf2c14e };
 const GLOW_COLOR = 0xffffff;
 const SPACE_KEY = 'rigStudio.gizmoSpace';
+const SIZE_KEY = 'rigStudio.gizmoSize';
+// Gizmo ring radius on screen, in px. Small leaves the most room to work on a phone.
+export const GIZMO_SIZES = { small: 40, medium: 52, large: 68 };
+const SIZE_DEFAULT = 'medium';
 const SPACES = ['bone', 'parent', 'world'];
 const WORLD_AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 
@@ -44,6 +48,19 @@ function readSpace() {
   } catch {
     return 'bone';
   }
+}
+
+function readSize() {
+  try {
+    const v = localStorage.getItem(SIZE_KEY);
+    return Object.hasOwn(GIZMO_SIZES, v) ? v : SIZE_DEFAULT;
+  } catch {
+    return SIZE_DEFAULT;
+  }
+}
+
+function saveSize(v) {
+  try { localStorage.setItem(SIZE_KEY, v); } catch { /* storage may be blocked; the choice still works */ }
 }
 
 function saveSpace(v) {
@@ -89,6 +106,9 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
   const moveGizmo = createMoveGizmo({ scene });
   const rotateGizmo = createRotateGizmo({ scene });
   const trail = createTrail();
+  let gizmoSize = readSize();
+  moveGizmo.setStyle({ sizePx: GIZMO_SIZES[gizmoSize] });
+  rotateGizmo.setStyle({ sizePx: GIZMO_SIZES[gizmoSize] });
 
   let drag = null;       // active gesture
   let pointers = 0;      // active pointer count (a second finger hands the gesture to the camera)
@@ -567,6 +587,18 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     },
     getSpace() {
       return space;
+    },
+    // Gizmo size: 'small' | 'medium' | 'large'. Remembered on this device.
+    setGizmoSize(next) {
+      if (!Object.hasOwn(GIZMO_SIZES, next)) return;
+      gizmoSize = next;
+      saveSize(next);
+      moveGizmo.setStyle({ sizePx: GIZMO_SIZES[next] });
+      rotateGizmo.setStyle({ sizePx: GIZMO_SIZES[next] });
+      placeGizmos();
+    },
+    getGizmoSize() {
+      return gizmoSize;
     },
     // Pose mode: the point the bone turns about, 'middle' | 'head' | 'tail' of the selected bone.
     setPivot(choice) {

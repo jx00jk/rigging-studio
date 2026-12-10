@@ -53,6 +53,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     multiSelect: $('multiSelect'),
     gizmoOptions: $('gizmoOptions'),
     gizmoSpace: $('gizmoSpace'),
+    gizmoSize: $('gizmoSize'),
     gizmoPivot: $('gizmoPivot'),
     pivotRow: $('pivotRow')
   };
@@ -247,6 +248,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     el.gizmoOptions.hidden = !gizmoOn;
     el.multiSelect.checked = store.getMultiSelect();
     el.gizmoSpace.value = direct?.getSpace?.() ?? 'bone';
+    el.gizmoSize.value = direct?.getGizmoSize?.() ?? 'medium';
     el.pivotRow.hidden = !(gizmoOn && mode === 'pose' && activeBone);
 
     // view
@@ -521,6 +523,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
   // Gizmo space and pivot. The pivot choice applies to the selected bone in pose mode.
   el.multiSelect.addEventListener('change', () => store.setMultiSelect(el.multiSelect.checked));
   el.gizmoSpace.addEventListener('change', () => direct?.setSpace?.(el.gizmoSpace.value));
+  el.gizmoSize.addEventListener('change', () => direct?.setGizmoSize?.(el.gizmoSize.value));
   el.gizmoPivot.addEventListener('change', () => direct?.setPivot?.(el.gizmoPivot.value));
 
   // The gizmo option: switches the manipulation system and remembers the choice.
