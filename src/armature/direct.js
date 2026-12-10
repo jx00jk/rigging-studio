@@ -124,6 +124,19 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     return WORLD_AXES;
   }
 
+  // Selected bones that have no selected ancestor. Moving only these moves the whole selection once.
+  function poseRoots(arm, ids) {
+    const set = new Set(ids);
+    return ids.filter((id) => {
+      let p = arm.bones.find((b) => b.id === id)?.parent ?? null;
+      while (p != null) {
+        if (set.has(p)) return false;
+        p = arm.bones.find((b) => b.id === p)?.parent ?? null;
+      }
+      return true;
+    });
+  }
+
   // Where the gizmo sits and turns: the middle in edit mode, the pivot in pose mode.
   function gizmoCentre(arm, bone, solved) {
     if (store.getMode() === 'pose') return pivotWorld(arm, bone.id, solved);
@@ -391,10 +404,19 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       } else if (drag.kind === 'move') {
         const delta = moveGizmo.update(drag.session, rayAt(e.clientX, e.clientY));
         if (!delta) return;
+        // Several selected bones move together; the gizmo's bone is the one dragged.
+        const sel = store.getSelection();
+        const group = sel.armatureId === drag.armId && sel.boneIds.length > 1 && sel.boneIds.includes(drag.boneId);
         if (drag.mode === 'pose') {
           // Pose: only the pose moves. Read the armature each time, so every step builds on the store.
-          const arm = currentArm(drag.armId);
-          store.setPoseTransform(drag.armId, drag.boneId, movedPose(arm, drag.boneId, delta, solveArmature(arm)), drag.gesture);
+          // A bone whose parent is also selected follows the parent, so it is not moved again.
+          const ids = group ? poseRoots(currentArm(drag.armId), sel.boneIds) : [drag.boneId];
+          for (const id of ids) {
+            const arm = currentArm(drag.armId);
+            store.setPoseTransform(drag.armId, id, movedPose(arm, id, delta, solveArmature(arm)), drag.gesture);
+          }
+        } else if (group) {
+          store.moveBones(drag.armId, sel.boneIds, delta, drag.gesture);
         } else {
           store.moveBone(drag.armId, drag.boneId, delta, drag.gesture);
         }

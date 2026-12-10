@@ -193,6 +193,7 @@ export function createArmatureStore(initial = null) {
   const future = [];
   const listeners = new Set();
   let selection = { armatureId: null, boneIds: [], activeBoneId: null };
+  let multiSelect = false;
   let mode = 'object'; // 'object' | 'edit' | 'pose'
 
   function emit() {
@@ -293,7 +294,14 @@ export function createArmatureStore(initial = null) {
       emit();
     },
 
-    selectBone(armId, boneId, { additive = false } = {}) {
+    // Multi-select is a device preference (not part of undo): while on, each tap toggles a bone in the selection.
+    setMultiSelect(on) {
+      multiSelect = !!on;
+      emit();
+    },
+    getMultiSelect: () => multiSelect,
+
+    selectBone(armId, boneId, { additive = multiSelect } = {}) {
       const arm = findArmature(state, armId);
       if (boneId == null) {
         selection = { armatureId: armId, boneIds: [], activeBoneId: null };
@@ -461,6 +469,17 @@ export function createArmatureStore(initial = null) {
       }, gesture);
     },
 
+    // Edit mode: moves several bones by the same world delta in one undo step. A bone reached through
+    // a connected parent is moved only once, so nothing moves twice.
+    moveBones(armId, boneIds, delta, gesture = null) {
+      commit((s) => {
+        const arm = findArmature(s, armId);
+        const solved = solveArmature(arm);
+        const seen = new Set();
+        for (const id of boneIds) translateWithConnected(arm, findBone(arm, id), delta, seen, solved);
+      }, gesture);
+    },
+
     // Edit mode turn: rotates the bone's rest shape by the world rotation rd about its middle.
     // Length is kept, connected children turn with it, and the pose is never changed.
     rotateBoneRest(armId, boneId, rd, gesture = null) {
@@ -540,9 +559,14 @@ export function createArmatureStore(initial = null) {
         if (arm.bones.some((b) => b.name === wanted)) {
           throw new ArmatureError('exists', `mirror name already exists: ${wanted}`);
         }
-        const mirroredParent = src.parent != null
-          ? arm.bones.find((b) => b.name === mirrorName(arm.bones.find((x) => x.id === src.parent).name))
+        // The mirror needs its parent's mirror too; without it the hierarchy would silently change.
+        const srcParent = src.parent != null ? arm.bones.find((x) => x.id === src.parent) : null;
+        const mirroredParent = srcParent
+          ? arm.bones.find((b) => b.name === mirrorName(srcParent.name))
           : null;
+        if (srcParent && !mirroredParent) {
+          throw new ArmatureError('noMirrorParent', `mirror of the parent is missing: ${mirrorName(srcParent.name)}`);
+        }
         const id = newId(s, 'b');
         const shape = { head: mirrorPoint(src.head, axis), tail: mirrorPoint(src.tail, axis) };
         arm.bones.push({
