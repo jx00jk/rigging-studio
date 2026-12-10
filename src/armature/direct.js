@@ -438,18 +438,40 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     placeHandles();
   }
 
+  // Cancel: a second finger arrived. Pending moves are dropped and the whole gesture is undone,
+  // so no half-applied change is left behind.
+  function cancelDrag() {
+    if (!drag) return;
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    pendingMove = null;
+    const changed = drag.startState && store.getState() !== drag.startState;
+    if (drag.kind === 'move') moveGizmo.end();
+    if (drag.kind === 'turn' || drag.kind === 'scale') rotateGizmo.end();
+    setBusy(null);
+    trail.stop();
+    drag = null;
+    if (changed) store.undo();
+    store.endGesture();
+    viewport.controls.enabled = true;
+    placeGizmos();
+    placeHandles();
+  }
+
   // Capture phase: runs before OrbitControls sees the pointer, so a gizmo drag never rotates the camera.
-  function onDown(e) {
+  // Every finger on the screen is counted here, even one that lands outside the viewport.
+  // A second finger cancels the gesture and hands control to the camera (pinch/pan).
+  function onAnyDown() {
     pointers++;
-    if (pointers > 1) {
-      // second finger: hand the gesture to the camera (pinch/pan)
-      if (drag) endDrag();
-      return;
-    }
-    if (!shouldHandle() || e.button > 0) return;
+    if (pointers > 1 && drag) cancelDrag();
+  }
+
+  function onDown(e) {
+    if (pointers > 1 || !shouldHandle() || e.button > 0) return;
     const hit = hitTest(e.clientX, e.clientY);
     if (!hit) return;
+    const before = store.getState();
     if (!startDrag(hit, e)) return;
+    drag.startState = before;
     viewport.controls.enabled = false;
     e.stopPropagation();
   }
@@ -473,10 +495,17 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     endDrag();
   }
 
+  // The browser cancels a touch (e.g. when another finger lands): the gesture is undone, not kept.
+  function onCancel() {
+    pointers = Math.max(0, pointers - 1);
+    cancelDrag();
+  }
+
   container.addEventListener('pointerdown', onDown, { capture: true });
+  window.addEventListener('pointerdown', onAnyDown, true);
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
-  window.addEventListener('pointercancel', onUp);
+  window.addEventListener('pointercancel', onCancel);
 
   return {
     // Gizmo axes: 'bone' | 'parent' | 'world'. Remembered on this device.
@@ -500,9 +529,10 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     },
     dispose() {
       container.removeEventListener('pointerdown', onDown, { capture: true });
+      window.removeEventListener('pointerdown', onAnyDown, true);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('pointercancel', onCancel);
       unsubFrame();
       unsubStore();
       endDrag();
