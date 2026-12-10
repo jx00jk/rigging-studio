@@ -276,6 +276,7 @@ Object.assign(STRINGS.ar, {
     notBound: 'غير مربوط بعد: اضغط «ربط المجسم بالهيكل»',
     vertices: 'رأس',
     needModelAndArm: 'افتح مجسمًا وأنشئ هيكلًا أولًا',
+    bindPosed: 'لا يمكن الربط والشخصية في وضعية غير محايدة. أعد العظام إلى وضعها الأصلي أولاً.',
     selectBone: 'حدّد عظمة أولًا',
     autoDone: 'تم حساب الأوزان تلقائيًا',
     normDone: 'تم التطبيع',
@@ -315,6 +316,8 @@ Object.assign(STRINGS.en, {
     notBound: 'Not bound yet: tap “Bind model to armature”',
     vertices: 'vertices',
     needModelAndArm: 'Open a model and create an armature first',
+
+    bindPosed: 'Cannot bind while the character is posed. Return the bones to their rest pose first.',
     selectBone: 'Select a bone first',
     autoDone: 'Automatic weights computed',
     normDone: 'Normalized',

@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { solveArmature, restFrame } from '../armature/skeleton.js';
+import { solveArmature, restFrame, poseQuat } from '../armature/skeleton.js';
 import { mirrorName } from '../armature/store.js';
 import {
   createSkinMesh, ensureGroup, pruneGroups, autoWeights, normalize, smooth, buildAdjacency, islandsOf,
@@ -201,6 +201,19 @@ export function createSkinRuntime({ viewport, store, onChange = () => {} }) {
   }
 
   // ---------- binding ----------
+
+  // True when any bone of the armature is away from its rest pose (rotation or shift).
+  // Binding is refused then, because the bind would be computed from a posed skeleton.
+  function isPosed(armId) {
+    const arm = armature(armId);
+    if (!arm) return false;
+    return arm.bones.some((b) => {
+      const q = poseQuat(b);
+      const s = b.poseShift || [0, 0, 0];
+      const turned = Math.abs(q[0]) + Math.abs(q[1]) + Math.abs(q[2]) > 1e-9 || Math.abs(q[3] - 1) > 1e-9;
+      return turned || s.some((v) => Math.abs(v) > 1e-9);
+    });
+  }
 
   // Binds every mesh of the model to an armature. Each mesh gets automatic weights.
   function bind(armId, { auto = true } = {}) {
@@ -584,6 +597,7 @@ export function createSkinRuntime({ viewport, store, onChange = () => {} }) {
 
   return {
     bind,
+    isPosed,
     autoWeightsAll,
     setActiveBone,
     setWeightView,
