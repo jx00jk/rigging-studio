@@ -11,6 +11,7 @@
 
 import * as THREE from 'three';
 import { vsub, vadd, vscale, vlen } from './math.js';
+import { solveArmature } from './skeleton.js';
 
 const HANDLE_PX = 26;   // hit radius around a handle, in CSS pixels
 const BODY_PX = 22;     // hit distance from the bone's centre line
@@ -59,14 +60,22 @@ export function createClassicManipulation({ viewport, store, container, shouldHa
     return h / Math.max(rect.height, 1);
   }
 
+  // Ends of a bone where it is drawn (with the pose applied).
+  function posedEnds(arm, bone) {
+    return solveArmature(arm).get(bone.id).posed;
+  }
+  function middleOf(posed) {
+    return vscale(vadd(posed.head, posed.tail), 0.5);
+  }
+
   function placeHandles() {
     const target = handleTarget();
     if (!target) {
       headMesh.visible = tailMesh.visible = false;
       return;
     }
-    const { bone } = target;
-    for (const [mesh, p] of [[headMesh, bone.head], [tailMesh, bone.tail]]) {
+    const posed = posedEnds(target.arm, target.bone);
+    for (const [mesh, p] of [[headMesh, posed.head], [tailMesh, posed.tail]]) {
       mesh.visible = true;
       mesh.position.set(p[0], p[1], p[2]);
       mesh.scale.setScalar(HANDLE_RADIUS_PX * worldPerPixel(p));
@@ -78,9 +87,9 @@ export function createClassicManipulation({ viewport, store, container, shouldHa
     if (headMesh.visible) {
       const target = handleTarget();
       if (target) {
-        const { bone } = target;
-        headMesh.scale.setScalar(HANDLE_RADIUS_PX * worldPerPixel(bone.head));
-        tailMesh.scale.setScalar(HANDLE_RADIUS_PX * worldPerPixel(bone.tail));
+        const posed = posedEnds(target.arm, target.bone);
+        headMesh.scale.setScalar(HANDLE_RADIUS_PX * worldPerPixel(posed.head));
+        tailMesh.scale.setScalar(HANDLE_RADIUS_PX * worldPerPixel(posed.tail));
       }
     }
   });
@@ -107,8 +116,9 @@ export function createClassicManipulation({ viewport, store, container, shouldHa
     const target = handleTarget();
     if (target) {
       const { arm, bone } = target;
+      const posed = posedEnds(arm, bone);
       for (const end of ['head', 'tail']) {
-        const s = toScreen(bone[end]);
+        const s = toScreen(posed[end]);
         if (Math.hypot(clientX - s.x, clientY - s.y) <= HANDLE_PX) {
           return { kind: 'handle', end, armId: arm.id, boneId: bone.id };
         }
@@ -119,8 +129,10 @@ export function createClassicManipulation({ viewport, store, container, shouldHa
     const arm = store.getState().armatures.find((a) => a.id === sel.armatureId);
     if (!arm) return null;
     let best = null;
+    const solved = solveArmature(arm);
     for (const bone of arm.bones) {
-      const a = toScreen(bone.head), b = toScreen(bone.tail);
+      const p = solved.get(bone.id).posed;
+      const a = toScreen(p.head), b = toScreen(p.tail);
       const d = distToSegment(clientX, clientY, a, b);
       if (d <= BODY_PX && (!best || d < best.d)) best = { d, bone };
     }
@@ -159,10 +171,11 @@ export function createClassicManipulation({ viewport, store, container, shouldHa
     const bone = arm.bones.find((b) => b.id === hit.boneId);
 
     if (hit.kind === 'handle') {
-      const origin = bone[hit.end];
-      drag = { kind: 'endpoint', end: hit.end, armId: hit.armId, boneId: hit.boneId, origin, last: origin, gesture: `drag-${++gestureSeq}` };
+      // The joint follows the finger by the same amount; the rest point shifts accordingly.
+      const origin = posedEnds(arm, bone)[hit.end];
+      drag = { kind: 'endpoint', end: hit.end, armId: hit.armId, boneId: hit.boneId, origin, startRest: bone[hit.end].slice(), last: origin, gesture: `drag-${++gestureSeq}` };
     } else if (mode === 'edit') {
-      const mid = vscale(vadd(bone.head, bone.tail), 0.5);
+      const mid = middleOf(posedEnds(arm, bone));
       const start = planePoint(e.clientX, e.clientY, mid);
       if (!start) return false;
       drag = { kind: 'move', armId: hit.armId, boneId: hit.boneId, origin: start, last: start, gesture: `drag-${++gestureSeq}` };
@@ -180,7 +193,8 @@ export function createClassicManipulation({ viewport, store, container, shouldHa
       if (drag.kind === 'endpoint') {
         const p = planePoint(e.clientX, e.clientY, drag.origin);
         if (!p) return;
-        store.setBonePoints(drag.armId, drag.boneId, { [drag.end]: p }, drag.gesture);
+        const next = vadd(drag.startRest, vsub(p, drag.origin));
+        store.setBonePoints(drag.armId, drag.boneId, { [drag.end]: next }, drag.gesture);
       } else if (drag.kind === 'move') {
         const p = planePoint(e.clientX, e.clientY, drag.origin);
         if (!p) return;

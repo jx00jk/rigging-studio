@@ -243,7 +243,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     view.sync(state, {
       armatureId: armId,
       selectedIds: selection.boneIds,
-      usePose: gizmoOn || mode === 'pose'
+      usePose: true   // bones are always drawn with their pose, so switching the gizmo never moves them
     });
     view.setShowLabels(el.showLabels.checked);
     view.setShowAxes(!gizmoOn && el.showAxes.checked);
