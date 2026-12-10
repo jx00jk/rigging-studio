@@ -254,22 +254,63 @@ function allowedBonesPerIsland(positions, bones, islands) {
   });
 }
 
+// A connected piece of mesh up to this many vertices is treated as one rigid part: every vertex of it
+// follows the same bone (the bone nearest to the part on average). A box or a limb can then never be
+// split between two bones, which is what stretched and tore the mannequin. Larger pieces (organic
+// skins) keep the per-vertex choice, which lets joints share weight smoothly.
+export const RIGID_PART_MAX = 1500;
+
 export function autoWeights(sm, positions, bones, { smoothIterations = 0, adjacency = null, blend = null, islands = null } = {}) {
   const n = sm.vertexCount;
   const raw = bones.map(() => new Float32Array(n));
   const indexOf = new Map(bones.map((b, i) => [b.id, i]));
   const blendR = blend ?? defaultBlend();
   const allowed = islands ? allowedBonesPerIsland(positions, bones, islands) : null;
+  const B = bones.length;
+  const partSize = islands ? new Int32Array(islands.count) : null;
+  const partSum = islands ? Array.from({ length: islands.count }, () => new Float64Array(B)) : null;
+  const nearestOf = new Int32Array(n);
+  const dist = new Float64Array(B);
   const p = [0, 0, 0];
+
+  // Pass 1: distance from each vertex to each allowed bone; nearest bone per vertex; part sums.
   for (let v = 0; v < n; v++) {
     p[0] = positions[v * 3]; p[1] = positions[v * 3 + 1]; p[2] = positions[v * 3 + 2];
-    const ok = allowed ? allowed[islands.id[v]] : null;
+    const isl = islands ? islands.id[v] : -1;
+    const ok = allowed ? allowed[isl] : null;
     let nearest = 0, nearestD = Infinity;
-    for (let b = 0; b < bones.length; b++) {
+    for (let b = 0; b < B; b++) {
       if (ok && !ok[b]) continue;
       const d = distToSegment(p, bones[b].head, bones[b].tail);
+      dist[b] = d;
       if (d < nearestD) { nearestD = d; nearest = b; }
+      if (partSum) partSum[isl][b] += d;
     }
+    nearestOf[v] = nearest;
+    if (partSize) partSize[isl]++;
+  }
+
+  // The bone each small part follows: the allowed bone with the smallest average distance.
+  const partBone = islands ? new Int32Array(islands.count).fill(-1) : null;
+  if (islands) {
+    for (let k = 0; k < islands.count; k++) {
+      if (!partSize[k] || partSize[k] > RIGID_PART_MAX) continue;
+      const ok = allowed ? allowed[k] : null;
+      let best = -1, bestAvg = Infinity;
+      for (let b = 0; b < B; b++) {
+        if (ok && !ok[b]) continue;
+        const avg = partSum[k][b] / partSize[k];
+        if (avg < bestAvg) { bestAvg = avg; best = b; }
+      }
+      partBone[k] = best;
+    }
+  }
+
+  // Pass 2: write the weights (joint blend is applied on top, as before).
+  for (let v = 0; v < n; v++) {
+    p[0] = positions[v * 3]; p[1] = positions[v * 3 + 1]; p[2] = positions[v * 3 + 2];
+    const isl = islands ? islands.id[v] : -1;
+    const nearest = partBone && partBone[isl] >= 0 ? partBone[isl] : nearestOf[v];
     raw[nearest][v] = 1;
     const bone = bones[nearest];
     const parentIndex = bone.parent != null ? indexOf.get(bone.parent) : undefined;
@@ -284,7 +325,7 @@ export function autoWeights(sm, positions, bones, { smoothIterations = 0, adjace
       }
     }
   }
-  for (let b = 0; b < bones.length; b++) {
+  for (let b = 0; b < B; b++) {
     sm.groups.set(bones[b].id, raw[b]);
   }
   if (adjacency && smoothIterations > 0) {
