@@ -3,6 +3,7 @@
 
 import { createArmatureView } from './view.js';
 import { createDirectManipulation } from './direct.js';
+import { createClassicManipulation } from './direct-classic.js';
 import { solveArmature, MIN_BONE_LENGTH } from './skeleton.js';
 import { ArmatureError } from './store.js';
 import { vsub, vlen } from './math.js';
@@ -45,12 +46,33 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     poseZ: $('poseZ'),
     resetPoseBtn: $('resetPoseBtn'),
     showPoseNumbers: $('showPoseNumbers'),
-    showLabels: $('showLabels')
+    showLabels: $('showLabels'),
+    showAxes: $('showAxes'),
+    gizmoToggle: $('gizmoToggle')
   };
 
   let placing = null; // { armId, parentId, stage: 'head' | 'tail', head }
   // One-finger drags on bones and handles (edit/pose modes). Not used while placing new bones.
-  const direct = createDirectManipulation({ viewport, store, container, shouldHandle: () => !placing && !isPainting() });
+  // Two manipulation systems. The "gizmo" option picks the Nomad gizmo; off = the classic system.
+  const GIZMO_KEY = 'rigStudio.gizmo';
+  function readGizmoPref() {
+    try { return localStorage.getItem(GIZMO_KEY) !== '0'; } catch (err) { return true; }
+  }
+  function saveGizmoPref(on) {
+    try { localStorage.setItem(GIZMO_KEY, on ? '1' : '0'); } catch (err) { /* storage unavailable: keep the choice for this visit */ }
+  }
+  let gizmoOn = readGizmoPref();
+  el.gizmoToggle.checked = gizmoOn;
+  let direct = null;
+  const shouldHandle = () => !placing && !isPainting();
+  function mountDirect() {
+    if (direct) direct.dispose();
+    direct = gizmoOn
+      ? createDirectManipulation({ viewport, store, container, shouldHandle })
+      : createClassicManipulation({ viewport, store, container, shouldHandle });
+  }
+  mountDirect();
+  const modesFor = () => (gizmoOn ? ['object', 'edit'] : ['object', 'edit', 'pose']);
   let statusText = '';
 
   // ---------- helpers ----------
@@ -202,7 +224,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
       el.info.textContent =
         `${t('arm.info.world')}: H(${solved.world.head.map(fmt).join(', ')}) T(${solved.world.tail.map(fmt).join(', ')})\n` +
         `${t('arm.info.local')}: H(${solved.local.head.map(fmt).join(', ')}) T(${solved.local.tail.map(fmt).join(', ')})`;
-      if (el.showPoseNumbers.checked) {
+      if (gizmoOn ? el.showPoseNumbers.checked : mode === 'pose') {
         const p = activeBone.pose || [0, 0, 0];
         el.poseX.value = p[0];
         el.poseY.value = p[1];
@@ -210,16 +232,21 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
       }
     }
     el.editSection.hidden = mode !== 'edit' || !activeBone;
-    el.poseSection.hidden = mode !== 'edit' || !activeBone || !el.showPoseNumbers.checked;
+    el.poseSection.hidden = gizmoOn
+      ? mode !== 'edit' || !activeBone || !el.showPoseNumbers.checked
+      : mode !== 'pose' || !activeBone;
+    el.showPoseNumbers.closest('label').hidden = !gizmoOn;
+    el.showAxes.closest('label').hidden = gizmoOn;
 
     // view
     view.remember(state);
     view.sync(state, {
       armatureId: armId,
       selectedIds: selection.boneIds,
-      usePose: true   // rotations happen in edit mode now, so the overlay always shows the posed bones
+      usePose: gizmoOn || mode === 'pose'
     });
     view.setShowLabels(el.showLabels.checked);
+    view.setShowAxes(!gizmoOn && el.showAxes.checked);
   }
 
   // ---------- touch: tap vs drag ----------
@@ -314,10 +341,10 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
 
   // ---------- buttons ----------
 
-  const MODES = ['object', 'edit'];
   el.modeBtn.addEventListener('click', () => {
     if (placing) placing = null;
-    const next = MODES[(MODES.indexOf(store.getMode()) + 1) % MODES.length];
+    const modes = modesFor();
+    const next = modes[(modes.indexOf(store.getMode()) + 1) % modes.length];
     store.setMode(next);
     setStatus(next === 'object' ? '' : t(`arm.hint.${next}`));
   });
@@ -471,8 +498,17 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
   });
 
   el.showPoseNumbers.addEventListener('change', render);
-
   el.showLabels.addEventListener('change', render);
+  el.showAxes.addEventListener('change', render);
+
+  // The gizmo option: switches the manipulation system and remembers the choice.
+  el.gizmoToggle.addEventListener('change', () => {
+    gizmoOn = el.gizmoToggle.checked;
+    saveGizmoPref(gizmoOn);
+    if (gizmoOn && store.getMode() === 'pose') store.setMode('edit');
+    mountDirect();
+    render();
+  });
 
   // ---------- wiring ----------
 

@@ -4,7 +4,7 @@
 // files and the sample model included) so the app works offline after first use.
 // Bump CACHE_VERSION whenever app files change so phones pick up the update.
 
-const CACHE_VERSION = 'rigging-studio-v19';
+const CACHE_VERSION = 'rigging-studio-v20';
 
 const SHELL = [
   './',
@@ -26,6 +26,7 @@ const SHELL = [
   './src/armature/view.js',
   './src/armature/ui.js',
   './src/armature/direct.js',
+  './src/armature/direct-classic.js',
   './src/gizmo/geometry.js',
   './src/gizmo/move.js',
   './src/gizmo/rotate-math.js',
