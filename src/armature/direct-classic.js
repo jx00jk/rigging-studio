@@ -12,11 +12,12 @@
 import * as THREE from 'three';
 import { vsub, vadd, vscale, vlen } from './math.js';
 import { solveArmature } from './skeleton.js';
+import { turnedPoseAbout } from '../gizmo/rotate-math.js';
+import { qFromAxisAngle } from './math.js';
 
 const HANDLE_PX = 26;   // hit radius around a handle, in CSS pixels
 const BODY_PX = 22;     // hit distance from the bone's centre line
 const HANDLE_RADIUS_PX = 9;   // drawn handle radius on screen
-const POSE_DEG_PER_PX = 0.5;  // pose-mode rotation speed
 
 export function createClassicManipulation({ viewport, store, container, shouldHandle = () => true, onSelect }) {
   const camera = viewport.camera;
@@ -208,11 +209,27 @@ export function createClassicManipulation({ viewport, store, container, shouldHa
         drag.lastY = e.clientY;
         const bone = store.getState().armatures.find((a) => a.id === drag.armId).bones.find((b) => b.id === drag.boneId);
         const cur = bone.pose || [0, 0, 0];
-        // The pose is in the bone's own frame: its Y is the bone itself, so turning about Y is invisible.
-        // Vertical drag bends the bone about X and horizontal drag bends it about Z (both move the bone
-        // from its head, the pivot). Y is left alone.
-        const next = [cur[0] - dy * POSE_DEG_PER_PX, cur[1], cur[2] - dx * POSE_DEG_PER_PX];
-        store.setPose(drag.armId, drag.boneId, next, drag.gesture);
+        // The bone's tip follows the finger. The finger's movement is turned into world units at the bone's
+        // depth, so the tip moves about as far as the finger does. Only the part of that movement across the
+        // bone counts: a finger moving along the bone's own line turns nothing. The bone turns about its head.
+        const arm = store.getState().armatures.find((a) => a.id === drag.armId);
+        const solved = solveArmature(arm);
+        const p = solved.get(drag.boneId).posed;
+        const k = worldPerPixel(p.tail);
+        const m = camera.matrixWorld.elements;
+        const v = [0, 1, 2].map((i) => (m[i] * dx - m[4 + i] * dy) * k);
+        const b = vsub(p.tail, p.head);
+        const bl = vlen(b);
+        if (bl < 1e-9) return;
+        const bh = vscale(b, 1 / bl);
+        const along = v[0] * bh[0] + v[1] * bh[1] + v[2] * bh[2];
+        const perp = vsub(v, vscale(bh, along));
+        const pl = vlen(perp);
+        if (pl < 1e-12) return;
+        const c = [bh[1] * perp[2] - bh[2] * perp[1], bh[2] * perp[0] - bh[0] * perp[2], bh[0] * perp[1] - bh[1] * perp[0]];
+        const axis = vscale(c, 1 / pl);
+        const rd = qFromAxisAngle(axis, pl / bl);
+        store.setPoseTransform(drag.armId, drag.boneId, turnedPoseAbout(arm, drag.boneId, rd, p.head, solved), drag.gesture);
       }
     } catch (err) {
       // An invalid move (e.g. zero length) is ignored; the bone keeps its last valid shape.
