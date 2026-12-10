@@ -160,6 +160,19 @@ function restMoveFor(arm, bone, worldDelta, solved) {
   ];
 }
 
+// Turns the rest shape of a bone about the centre c by the rotation rd. The connected children turn
+// with it, so joints stay joined and lengths stay the same. Used by edit mode: the pose is not touched.
+function turnRestWithConnected(arm, bone, rd, c, seen) {
+  if (seen.has(bone.id)) return;
+  seen.add(bone.id);
+  const oldTail = bone.tail.slice();
+  const connected = arm.bones.filter((ch) => ch.parent === bone.id && sameSpot(ch.head, oldTail));
+  const turn = (p) => vadd3(c, qrotateLocal(rd, [p[0] - c[0], p[1] - c[1], p[2] - c[2]]));
+  bone.head = turn(bone.head);
+  bone.tail = turn(bone.tail);
+  for (const child of connected) turnRestWithConnected(arm, child, rd, c, seen);
+}
+
 // Moves a bone by a world delta, and the children connected at its tail with it.
 function translateWithConnected(arm, bone, worldDelta, seen, solved) {
   if (seen.has(bone.id)) return;
@@ -445,6 +458,17 @@ export function createArmatureStore(initial = null) {
         const arm = findArmature(s, armId);
         const solved = solveArmature(arm);
         translateWithConnected(arm, findBone(arm, boneId), delta, new Set(), solved);
+      }, gesture);
+    },
+
+    // Edit mode turn: rotates the bone's rest shape by the world rotation rd about its middle.
+    // Length is kept, connected children turn with it, and the pose is never changed.
+    rotateBoneRest(armId, boneId, rd, gesture = null) {
+      commit((s) => {
+        const arm = findArmature(s, armId);
+        const bone = findBone(arm, boneId);
+        const c = [0, 1, 2].map((i) => (bone.head[i] + bone.tail[i]) / 2);
+        turnRestWithConnected(arm, bone, qnorm(rd), c, new Set());
       }, gesture);
     },
 

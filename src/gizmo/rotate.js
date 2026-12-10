@@ -130,6 +130,11 @@ export function createRotateGizmo({ scene }) {
     refreshColours();
   }
 
+  // The outer scale ring is shown only where scaling is allowed (edit mode).
+  function setScaleShown(on) {
+    parts.scale.mesh.visible = !!on;
+  }
+
   function hide() {
     group.visible = false;
     activeId = null;
@@ -168,6 +173,7 @@ export function createRotateGizmo({ scene }) {
     const p = { x: clientX, y: clientY };
     let best = null;
     for (const id of RING_IDS) {
+      if (!parts[id].mesh.visible) continue;
       const d = ringDistance(id, p, toScreen);
       if (d <= style.hitPx && (!best || d < best.d)) best = { id, d };
     }
@@ -237,7 +243,7 @@ export function createRotateGizmo({ scene }) {
   }
 
   return {
-    show, hide, setStyle, setBusy, pick, begin, update, end, dispose,
+    show, hide, setStyle, setBusy, setScaleShown, pick, begin, update, end, dispose,
     get style() { return style; },
     get visible() { return group.visible; }
   };
