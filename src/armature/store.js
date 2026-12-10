@@ -431,6 +431,14 @@ export function createArmatureStore(initial = null) {
       });
     },
 
+    setBonePoints(armId, boneId, { head, tail }, gesture = null) {
+      commit((s) => {
+        const bone = findBone(findArmature(s, armId), boneId);
+        if (head) bone.head = [...head];
+        if (tail) bone.tail = [...tail];
+      }, gesture);
+    },
+
     // Moves one joint (end = 'head' | 'tail') so it lands on `target` in the posed scene, while the other
     // end stays put in the posed scene. Bones joined to this joint move with it, so the joint stays connected.
     dragJoint(armId, boneId, end, target, gesture = null) {
