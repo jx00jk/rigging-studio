@@ -45,7 +45,7 @@ After binding, editing a bone's rest shape moves the mesh with that bone (Blende
 - Bone roll.
 - Multi-selection and group transforms (phase 5 of the spec).
 - Mirror of bones, and copy/paste of bones (phase 5).
-- Browser-based regression tests are not in the repo. The checks above ran from scratch scripts that depend on a local Chromium.
+- Browser checks live in `tests/browser/` and run with `npm run test:browser` (needs Chromium through Playwright; it starts the local server itself, or uses RIG_URL). They are not part of `npm test`.
 - Testing on a real Android phone.
 - README is updated for the features above, but a full review against the spec has not been done.
 
