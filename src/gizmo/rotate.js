@@ -12,8 +12,8 @@
 // This module draws and computes only. direct.js owns the pointer and applies the results.
 
 import * as THREE from 'three';
-import { distanceToSegment, dot, add, scale } from './geometry.js';
-import { axisTurn, freeTurn, arcStep } from './rotate-math.js';
+import { rayPlaneHit, distanceToSegment, dot, sub, add, scale } from './geometry.js';
+import { axisTurn, freeTurn } from './rotate-math.js';
 
 // Colours match the move arrows (move.js).
 const COLOR = { x: 0xf06a62, y: 0x9dff8e, z: 0x8c9cff, view: 0x3a3f46, scale: 0xc1855a };
@@ -27,13 +27,11 @@ const MIN_SCALE = 0.1;
 const MAX_SCALE = 10;
 const MIN_PX = 20;           // pull distance treated as the start of a scale drag
 const TRACKBALL_FRACTION = 0.7;   // inside this fraction of the ring radius, a press turns freely (trackball)
-const PICK_FACING_BIAS = 0.5;     // among overlapping arcs, a face-on arc beats an edge-on one by up to this x hitPx
-const TANGENT_STEP = 1e-3;        // radians used to measure how an arc runs on screen
 
 export const DEFAULT_ROTATE_STYLE = {
-  sizePx: 52,       // ring radius on screen (same as the move gizmo); the app lets the user change it
+  sizePx: 78,       // ring radius on screen (same as the move gizmo)
   opacity: 0.95,    // arc opacity when idle (faces the viewer fade a little more)
-  hitPx: 18         // touch distance that grabs an arc (a band 36 px wide, so a thin arc is still easy to hit)
+  hitPx: 22         // touch distance that grabs an arc
 };
 
 function basisMatrix(e1, e2, axis) {
@@ -154,59 +152,31 @@ export function createRotateGizmo({ scene }) {
     refreshColours();
   }
 
-  // Ring point at parameter t (radians in the ring's own plane), in world space.
-  function ringWorld(id, t) {
+  // Screen distance from the pointer to a ring's outline (sampled).
+  function ringDistance(id, p, toScreen) {
     const b = basisFor(id, cur);
     const R = RADIUS[id] * style.sizePx * cur.worldPerPx;
-    return add(cur.center, scale(add(scale(b.e1, Math.cos(t)), scale(b.e2, Math.sin(t))), R));
-  }
-
-  // The ring point nearest the pointer on screen: { d (px), t (radians) }. Sampled, so it is cheap and exact enough.
-  function ringNearest(id, p, toScreen) {
-    let best = { d: Infinity, t: 0 };
+    let best = Infinity;
     let prev = null;
-    let prevT = 0;
     for (let i = 0; i <= ARC_SEGMENTS; i++) {
       const t = (i / ARC_SEGMENTS) * Math.PI * 2;
-      const s = toScreen(ringWorld(id, t));
-      if (prev) {
-        const d = distanceToSegment(p, prev, s);
-        if (d < best.d) best = { d, t: prevT + (t - prevT) * segmentFraction(p, prev, s) };
-      }
+      const world = add(cur.center, scale(add(scale(b.e1, Math.cos(t)), scale(b.e2, Math.sin(t))), R));
+      const s = toScreen(world);
+      if (prev) best = Math.min(best, distanceToSegment(p, prev, s));
       prev = s;
-      prevT = t;
     }
     return best;
   }
 
-  // How far along the segment a→b the point p lies, clamped to [0, 1].
-  function segmentFraction(p, a, b) {
-    const abx = b.x - a.x, aby = b.y - a.y;
-    const len2 = abx * abx + aby * aby;
-    if (len2 === 0) return 0;
-    return Math.min(1, Math.max(0, ((p.x - a.x) * abx + (p.y - a.y) * aby) / len2));
-  }
-
-  // How the arc runs on screen at parameter t: pixels per radian (x, y).
-  function ringTangentPx(id, t, toScreen) {
-    const a = toScreen(ringWorld(id, t - TANGENT_STEP));
-    const b = toScreen(ringWorld(id, t + TANGENT_STEP));
-    return [(b.x - a.x) / (2 * TANGENT_STEP), (b.y - a.y) / (2 * TANGENT_STEP)];
-  }
-
-  // Screen-space pick. Overlapping arcs: the nearest one wins, but a face-on arc is preferred to an
-  // edge-on one that lies under the same finger, since edge-on arcs are hard to aim at.
+  // Screen-space pick. The closest outline within reach wins, so overlapping arcs are still easy to grab.
   function pick(clientX, clientY, toScreen) {
     if (!group.visible || !cur) return null;
     const p = { x: clientX, y: clientY };
     let best = null;
     for (const id of RING_IDS) {
       if (!parts[id].mesh.visible) continue;
-      const { d } = ringNearest(id, p, toScreen);
-      if (d > style.hitPx) continue;
-      const facing = Math.abs(dot(basisFor(id, cur).axis, cur.toward));
-      const score = d + (1 - facing) * style.hitPx * PICK_FACING_BIAS;
-      if (!best || score < best.score) best = { id, score };
+      const d = ringDistance(id, p, toScreen);
+      if (d <= style.hitPx && (!best || d < best.d)) best = { id, d };
     }
     if (best) return best.id;
     // Inside the rings and away from them: a free (trackball) turn.
@@ -230,13 +200,15 @@ export function createRotateGizmo({ scene }) {
       refreshColours();
       return { id, c, d0 };
     }
-    // The arc follows the pointer on screen. The grabbed point is the arc's nearest point to the finger.
     const b = basisFor(id, cur);
-    const t0 = ringNearest(id, pointer, toScreen).t;
+    const hit = rayPlaneHit(ray.origin, ray.dir, cur.center, b.axis);
+    if (!hit) return null;
+    const v = sub(hit, cur.center);
+    const angle = Math.atan2(dot(v, b.e2), dot(v, b.e1));
     activeId = id;
     refreshColours();
-    drawArc(id, t0, 0);
-    return { id, basis: b, toScreen, start: t0, t: t0, last: { x: pointer.x, y: pointer.y }, swept: 0 };
+    drawArc(id, angle, 0);
+    return { id, basis: b, start: angle, last: angle, swept: 0 };
   }
 
   // Returns what the drag did since the last update:
@@ -257,15 +229,18 @@ export function createRotateGizmo({ scene }) {
       const factor = Math.min(MAX_SCALE, Math.max(MIN_SCALE, d / session.d0));
       return { kind: 'scale', factor };
     }
-    // Only the pointer's movement along the arc on screen turns it (see arcStep). No ray, no flips.
-    const { basis: b, toScreen } = session;
-    const delta = [clientX - session.last.x, clientY - session.last.y];
-    session.last = { x: clientX, y: clientY };
-    const d = arcStep(ringTangentPx(session.id, session.t, toScreen), delta);
-    if (Math.abs(d) < 1e-12) return null;
-    session.t += d;
+    const { basis: b } = session;
+    const hit = rayPlaneHit(ray.origin, ray.dir, cur.center, b.axis);
+    if (!hit) return null;
+    const v = sub(hit, cur.center);
+    const angle = Math.atan2(dot(v, b.e2), dot(v, b.e1));
+    let d = angle - session.last;
+    if (d > Math.PI) d -= Math.PI * 2;
+    if (d < -Math.PI) d += Math.PI * 2;
+    session.last = angle;
     session.swept += d;
     drawArc(session.id, session.start, session.swept);
+    if (Math.abs(d) < 1e-12) return null;
     return { kind: 'turn', rd: axisTurn(b.axis, d) };
   }
 

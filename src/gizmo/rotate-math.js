@@ -92,14 +92,3 @@ export function freeTurn(dxPx, dyPx, camRight, camUp) {
   const qx = qFromAxisAngle(camRight, dyPx * FREE_RAD_PER_PX);
   return qnorm(qmul(qy, qx));
 }
-
-// Arc drag, screen space. `tangent` = how far the arc's point moves on screen per radian (px/rad) at the
-// grabbed point; `delta` = the pointer's movement in px. The arc turns by the part of the pointer's
-// movement that runs along the arc on screen, so the arc follows the finger and never jumps.
-// Where the arc is seen edge-on its tangent is (almost) zero and it does not move: no guessing of direction.
-const ARC_MIN_TANGENT_SQ = 1;   // px²/rad²: below ~1 px per radian the arc is edge-on here
-export function arcStep(tangent, delta) {
-  const tt = tangent[0] * tangent[0] + tangent[1] * tangent[1];
-  if (tt < ARC_MIN_TANGENT_SQ) return 0;
-  return (delta[0] * tangent[0] + delta[1] * tangent[1]) / tt;
-}

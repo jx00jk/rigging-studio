@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createArmatureStore } from '../src/armature/store.js';
 import { solveArmature } from '../src/armature/skeleton.js';
-import { turnedPose, pivotWorld, movedPivot, axisTurn, freeTurn, arcStep } from '../src/gizmo/rotate-math.js';
+import { turnedPose, pivotWorld, movedPivot, axisTurn, freeTurn } from '../src/gizmo/rotate-math.js';
 import { eulerDegFromQuat, qFromEulerDeg, compose, transformPoint } from '../src/armature/math.js';
 
 const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
@@ -89,27 +89,4 @@ test('free rotation sign: dragging right turns the near side to the right, down 
   assert.ok(near(freeTurn(10, 0, right, up))[0] > 0, 'rightward drag moves the near point to +X');
   assert.ok(near(freeTurn(0, 10, right, up))[1] < 0, 'downward drag moves the near point to -Y');
   assert.ok(near(freeTurn(-10, 0, right, up))[0] < 0, 'leftward drag moves it to -X');
-});
-
-// Arc drag: the arc follows the finger along its own screen direction.
-test('arc step follows the pointer along the arc on screen', () => {
-  // Arc runs straight up the screen: 100 px per radian.
-  close(arcStep([0, 100], [0, -5]), -0.05);
-  close(arcStep([0, 100], [0, 5]), 0.05);
-  // Sideways movement across a vertical arc does nothing.
-  close(arcStep([0, 100], [5, 0]), 0);
-  // Diagonal movement: only its component along the arc counts.
-  close(arcStep([100, 0], [4, 9]), 0.04);
-});
-
-test('arc step is zero where the arc is seen edge-on (no guessed direction)', () => {
-  assert.equal(arcStep([0.2, 0.1], [30, 30]), 0);
-  assert.equal(arcStep([0, 0], [10, 10]), 0);
-});
-
-test('arc step never flips when the same movement is repeated along a run', () => {
-  // Pointer moving steadily up the screen; the arc's screen direction stays the same, so every step has the same sign.
-  const steps = [];
-  for (let i = 0; i < 10; i++) steps.push(arcStep([0, 60], [0, -4]));
-  assert.ok(steps.every((s) => s < 0));
 });

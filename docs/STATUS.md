@@ -22,9 +22,6 @@ Browser checks (headless Chromium, touch simulated through CDP, not run on a pho
 ## Problems found and fixed
 
 Confirmed (reproduced, then fixed):
-- Arcs flipped in unpredictable directions. Cause: the turn angle came from where the view ray hit the ring's plane, which jumps when the ring is nearly edge-on. Fixed: an arc turns by the pointer's movement along the arc on screen (`arcStep`); where the arc is edge-on it does not move.
-- Arcs were hard to pick and overlapped. Fixed: the nearest arc wins, and a face-on arc beats an edge-on one under the same finger.
-- Tools filled the phone screen. Fixed: default ring size reduced from 78 px to 52 px, with a Small / Medium / Large setting saved on the device.
 - Child bone moved opposite to the finger after its parent was turned. Cause: world deltas written into rest coordinates. Fixed (`restMoveFor`).
 - Gizmo toggle changed bone shape and position. Cause: classic edit mode drew bones at rest. Fixed.
 - Edit-mode arcs changed the pose, which breaks the rule that edit never touches pose. Fixed: edit turns the rest shape.
@@ -36,8 +33,6 @@ Confirmed (reproduced, then fixed):
 Probable (not yet verified on a phone):
 - Rotation about the middle leaves a visible gap at joints of jointed bones.
 - For very short bones, the gizmo and the joint handles overlap.
-- The arc drag and the smaller gizmo were checked with unit tests and the existing browser checks only, not by a browser test of arc direction or on a phone.
-- At Small size the trackball band between the centre disk and the rings is almost gone.
 - The classic system remains the fallback and was not changed in this round.
 
 ## Design decision to confirm
