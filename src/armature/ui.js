@@ -32,6 +32,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     boneSection: $('boneSection'),
     boneName: $('boneNameInput'),
     boneLength: $('boneLengthInput'),
+    boneRoll: $('boneRollInput'),
     boneParent: $('boneParentSel'),
     childBtn: $('boneChildBtn'),
     dupBtn: $('boneDupBtn'),
@@ -210,6 +211,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     if (activeBone) {
       el.boneName.value = activeBone.name;
       el.boneLength.value = vlen(vsub(activeBone.tail, activeBone.head)).toFixed(3);
+      el.boneRoll.value = Math.round(((activeBone.roll || 0) * 180) / Math.PI);
       const blocked = descendantsOf(state, arm.id, activeBone.id);
       el.boneParent.innerHTML = '';
       const none = document.createElement('option');
@@ -428,6 +430,12 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     const r = activeBoneRef();
     const v = Number(el.boneLength.value);
     if (r) attempt(() => store.setBoneLength(r.armId, r.boneId, v));
+  });
+
+  el.boneRoll.addEventListener('change', () => {
+    const r = activeBoneRef();
+    const deg = Number(el.boneRoll.value);
+    if (r && Number.isFinite(deg)) attempt(() => store.setBoneRoll(r.armId, r.boneId, (deg * Math.PI) / 180));
   });
 
   el.boneParent.addEventListener('change', () => {

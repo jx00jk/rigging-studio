@@ -3,7 +3,7 @@
 // undo history, and notifies listeners. Selection and mode are not undoable.
 
 import { MIN_BONE_LENGTH, boneLength, boneDirection, restFrame, poseQuat, solveArmature } from './skeleton.js';
-import { qFromEulerDeg as qFromEulerDegLocal, qrotate as qrotateLocal, eulerDegFromQuat, qnorm, qFromMatrix, compose, mmul, rigidInverse, transformPoint } from './math.js';
+import { qFromEulerDeg as qFromEulerDegLocal, qrotate as qrotateLocal, eulerDegFromQuat, qnorm, qFromMatrix, compose, mmul, rigidInverse, transformPoint, qmul, qFromTo, qFromAxisAngle, vnorm } from './math.js';
 
 const HISTORY_LIMIT = 100;
 export const STATE_VERSION = 1;
@@ -92,13 +92,33 @@ function rotationOnly(m) {
   return [m[0], m[1], m[2], 0, m[4], m[5], m[6], 0, m[8], m[9], m[10], 0, 0, 0, 0, 1];
 }
 
+// Roll of the mirrored bone, so its rest frame is the reflection of the source frame. A reflection alone
+// is not a rotation, so the frame is reflected once more across the x axis (which keeps the bone's own
+// y axis). The turn left about y is the roll.
+function mirroredRoll(src, shape, axis) {
+  const M = reflectMatrix(axis);
+  const srcFrame = rotationOnly(restFrame(src));
+  const fix = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const qWanted = qFromMatrix(mmul(M, mmul(srcFrame, fix)));
+  const dir = vnorm([shape.tail[0] - shape.head[0], shape.tail[1] - shape.head[1], shape.tail[2] - shape.head[2]]);
+  const qDir = qFromTo([0, 1, 0], dir);
+  const rel = qmul([-qDir[0], -qDir[1], -qDir[2], qDir[3]], qWanted);   // qDir^-1 * qWanted, a turn about y
+  return 2 * Math.atan2(rel[1], rel[3]);
+}
+
+// Roll is stored only when it is not zero, so files without roll stay exactly as they were.
+function rollField(roll) {
+  const r = Math.atan2(Math.sin(roll), Math.cos(roll));
+  return Math.abs(r) < 1e-12 ? {} : { roll: r };
+}
+
 // The mirrored bone's pose: the rotation is conjugated through the reflection, so the mirrored
 // pose moves like the source pose did, even when the two rest frames differ in roll.
 function mirroredRot(src, shape, axis) {
   if (!src.rot) return null;
   const M = reflectMatrix(axis);
   const srcFrame = rotationOnly(restFrame(src));
-  const dstFrame = rotationOnly(restFrame({ head: shape.head, tail: shape.tail }));
+  const dstFrame = rotationOnly(restFrame({ head: shape.head, tail: shape.tail, roll: shape.roll }));
   const poseRot = compose(poseQuat(src), [0, 0, 0]);
   const world = mmul(M, mmul(srcFrame, mmul(poseRot, mmul(rigidInverse(srcFrame), M))));
   return qFromMatrix(mmul(rigidInverse(dstFrame), mmul(world, dstFrame)));
@@ -109,7 +129,7 @@ function mirroredShift(src, shape, axis) {
   if (!src.poseShift) return null;
   const M = reflectMatrix(axis);
   const srcFrame = rotationOnly(restFrame(src));
-  const dstFrame = rotationOnly(restFrame({ head: shape.head, tail: shape.tail }));
+  const dstFrame = rotationOnly(restFrame({ head: shape.head, tail: shape.tail, roll: shape.roll }));
   const world = transformPoint(M, transformPoint(srcFrame, src.poseShift));
   return transformPoint(rigidInverse(dstFrame), world);
 }
@@ -119,7 +139,7 @@ function mirroredPivot(src, shape, axis) {
   if (!src.pivot) return null;
   const world = transformPoint(restFrame(src), src.pivot);
   const mirrored = mirrorPoint(world, axis);
-  return transformPoint(rigidInverse(restFrame({ head: shape.head, tail: shape.tail })), mirrored);
+  return transformPoint(rigidInverse(restFrame({ head: shape.head, tail: shape.tail, roll: shape.roll })), mirrored);
 }
 
 function mirrorPoint(p, axis) {
@@ -294,6 +314,16 @@ export function createArmatureStore(initial = null) {
       emit();
     },
 
+    // Roll: turns the bone about its own axis (radians). The head and tail do not move.
+    setBoneRoll(armId, boneId, roll, gesture = null) {
+      if (!Number.isFinite(roll)) throw new ArmatureError('badRoll', 'roll must be a number');
+      commit((s) => {
+        const bone = findBone(findArmature(s, armId), boneId);
+        const r = Math.atan2(Math.sin(roll), Math.cos(roll));   // keep it in (-pi, pi]
+        if (Math.abs(r) < 1e-12) delete bone.roll; else bone.roll = r;
+      }, gesture);
+    },
+
     // Multi-select is a device preference (not part of undo): while on, each tap toggles a bone in the selection.
     setMultiSelect(on) {
       multiSelect = !!on;
@@ -445,7 +475,8 @@ export function createArmatureStore(initial = null) {
           pose: [...(src.pose || [0, 0, 0])],
           rot: src.rot ? [...src.rot] : null,
           poseShift: src.poseShift ? [...src.poseShift] : null,
-          pivot: src.pivot ? [...src.pivot] : null
+          pivot: src.pivot ? [...src.pivot] : null,
+          ...rollField(src.roll || 0)
         });
         return id;
       });
@@ -505,6 +536,38 @@ export function createArmatureStore(initial = null) {
     // Scales a bone about its middle, in length and thickness together (Nomad's outer ring).
     // head0/tail0 are the points at the start of the drag, so every step applies to the same shape.
     // Children connected at this bone's tail follow the new tail.
+    // The given bones plus every bone joined to them, recursively (connected children at a tail).
+    jointedClosure(armId, ids) {
+      const arm = findArmature(state, armId);
+      const out = new Set();
+      const visit = (bone) => {
+        if (out.has(bone.id)) return;
+        out.add(bone.id);
+        for (const c of arm.bones) if (c.parent === bone.id && sameSpot(c.head, bone.tail)) visit(c);
+      };
+      for (const id of ids) visit(findBone(arm, id));
+      return [...out];
+    },
+
+    // Edit mode: scales several bones about one shared centre. snap = {boneId: {head, tail}} taken at the
+    // start of the drag, so each step scales from the start, not from the last step. Joints stay joined
+    // because a joined pair is scaled from the same point.
+    scaleBones(armId, snap, centre, factor, gesture = null) {
+      if (!Number.isFinite(factor) || factor <= 0) throw new ArmatureError('badScale', 'scale factor must be positive');
+      commit((s) => {
+        const arm = findArmature(s, armId);
+        for (const id of Object.keys(snap)) {
+          const bone = findBone(arm, id);
+          const head = centre.map((c, i) => c + (snap[id].head[i] - c) * factor);
+          const tail = centre.map((c, i) => c + (snap[id].tail[i] - c) * factor);
+          const length = Math.hypot(tail[0] - head[0], tail[1] - head[1], tail[2] - head[2]);
+          if (!(length >= MIN_BONE_LENGTH)) throw new ArmatureError('zeroLength', 'bone would be too short');
+          bone.head = head;
+          bone.tail = tail;
+        }
+      }, gesture);
+    },
+
     scaleBone(armId, boneId, { head0, tail0, factor }, gesture = null) {
       if (!Number.isFinite(factor) || factor <= 0) throw new ArmatureError('badScale', 'scale factor must be positive');
       commit((s) => {
@@ -580,6 +643,7 @@ export function createArmatureStore(initial = null) {
         }
         const id = newId(s, 'b');
         const shape = { head: mirrorPoint(src.head, axis), tail: mirrorPoint(src.tail, axis) };
+        shape.roll = mirroredRoll(src, shape, axis);
         arm.bones.push({
           id,
           name: wanted,
@@ -589,7 +653,8 @@ export function createArmatureStore(initial = null) {
           pose: [src.pose?.[0] ?? 0, -(src.pose?.[1] ?? 0), -(src.pose?.[2] ?? 0)],
           rot: mirroredRot(src, shape, axis),
           poseShift: mirroredShift(src, shape, axis),
-          pivot: mirroredPivot(src, shape, axis)
+          pivot: mirroredPivot(src, shape, axis),
+          ...rollField(shape.roll)
         });
         return id;
       });

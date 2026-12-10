@@ -382,7 +382,21 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       if (!session) return false;
       if (hit.part === 'scale') {
         if (mode !== 'edit') return false;
-        drag = { kind: 'scale', armId: hit.armId, boneId: hit.boneId, session, head0: bone.head.slice(), tail0: bone.tail.slice(), gesture, trailFrom };
+        // Several selected bones scale together about the active bone's middle (with their joined children).
+        const sel = store.getSelection();
+        const group = sel.armatureId === hit.armId && sel.boneIds.length > 1 && sel.boneIds.includes(hit.boneId);
+        if (group) {
+          const snapArm = store.getState().armatures.find((a) => a.id === hit.armId);
+          const snap = {};
+          for (const id of store.jointedClosure(hit.armId, sel.boneIds)) {
+            const b = snapArm.bones.find((x) => x.id === id);
+            snap[id] = { head: b.head.slice(), tail: b.tail.slice() };
+          }
+          const centre = [0, 1, 2].map((i) => (bone.head[i] + bone.tail[i]) / 2);
+          drag = { kind: 'scale', group: true, armId: hit.armId, boneId: hit.boneId, session, snap, centre, gesture, trailFrom };
+        } else {
+          drag = { kind: 'scale', armId: hit.armId, boneId: hit.boneId, session, head0: bone.head.slice(), tail0: bone.tail.slice(), gesture, trailFrom };
+        }
       } else {
         // The centre is fixed at the start, so a group turn keeps turning about the same point.
         const centre = mode === 'edit'
@@ -448,7 +462,8 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       } else if (drag.kind === 'scale') {
         const res = rotateGizmo.update(drag.session, rayAt(e.clientX, e.clientY), e.clientX, e.clientY);
         if (!res || res.kind !== 'scale') return;
-        store.scaleBone(drag.armId, drag.boneId, { head0: drag.head0, tail0: drag.tail0, factor: res.factor }, drag.gesture);
+        if (drag.group) store.scaleBones(drag.armId, drag.snap, drag.centre, res.factor, drag.gesture);
+        else store.scaleBone(drag.armId, drag.boneId, { head0: drag.head0, tail0: drag.tail0, factor: res.factor }, drag.gesture);
       }
     } catch (err) {
       // An invalid move (e.g. a bone that would be too short) is ignored; the bone keeps its last valid shape.

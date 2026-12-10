@@ -41,13 +41,11 @@ After binding, editing a bone's rest shape moves the mesh with that bone (Blende
 
 ## Not done yet
 
-- Trackball (free) rotation is not implemented. The space option changes the axes only; it does not add new turn modes.
-- Bone roll.
-- Multi-selection and group transforms (phase 5 of the spec).
-- Mirror of bones, and copy/paste of bones (phase 5).
-- Browser checks live in `tests/browser/` and run with `npm run test:browser` (needs Chromium through Playwright; it starts the local server itself, or uses RIG_URL). They are not part of `npm test`.
-- Testing on a real Android phone.
-- README is updated for the features above, but a full review against the spec has not been done.
+- Browser checks in `tests/browser/` run only with Chromium and Playwright; they are not part of `npm test`.
+- Testing on a real Android phone. This is the main open item before the app can be called ready for phone use.
+- Trackball, group scale and roll are implemented and tested in the browser, but the trackball region has no visible shading; it is marked only by the rings dimming while it is active.
+- Group turn and group scale do not move joints that are not joined to the selection.
+- README and this report have been updated for the features above, but a full line-by-line review against the spec has not been done.
 
 ## Git
 

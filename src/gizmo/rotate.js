@@ -13,7 +13,7 @@
 
 import * as THREE from 'three';
 import { rayPlaneHit, distanceToSegment, dot, sub, add, scale } from './geometry.js';
-import { axisTurn } from './rotate-math.js';
+import { axisTurn, freeTurn } from './rotate-math.js';
 
 // Colours match the move arrows (move.js).
 const COLOR = { x: 0xf06a62, y: 0x9dff8e, z: 0x8c9cff, view: 0x3a3f46, scale: 0xc1855a };
@@ -26,6 +26,7 @@ const ARC_SEGMENTS = 128;
 const MIN_SCALE = 0.1;
 const MAX_SCALE = 10;
 const MIN_PX = 20;           // pull distance treated as the start of a scale drag
+const TRACKBALL_FRACTION = 0.7;   // inside this fraction of the ring radius, a press turns freely (trackball)
 
 export const DEFAULT_ROTATE_STYLE = {
   sizePx: 78,       // ring radius on screen (same as the move gizmo)
@@ -177,12 +178,21 @@ export function createRotateGizmo({ scene }) {
       const d = ringDistance(id, p, toScreen);
       if (d <= style.hitPx && (!best || d < best.d)) best = { id, d };
     }
-    return best ? best.id : null;
+    if (best) return best.id;
+    // Inside the rings and away from them: a free (trackball) turn.
+    const c = toScreen(cur.center);
+    if (Math.hypot(clientX - c.x, clientY - c.y) <= style.sizePx * TRACKBALL_FRACTION) return 'trackball';
+    return null;
   }
 
   // Starts a drag on a part. `ray` = {origin, dir} arrays; `pointer` = {x, y}; `toScreen` maps world to client px.
   function begin(id, ray, pointer, toScreen) {
     if (!cur) return null;
+    if (id === 'trackball') {
+      activeId = id;
+      refreshColours();
+      return { id, last: { x: pointer.x, y: pointer.y } };
+    }
     if (id === 'scale') {
       const c = toScreen(cur.center);
       const d0 = Math.max(MIN_PX, Math.hypot(pointer.x - c.x, pointer.y - c.y));
@@ -207,6 +217,13 @@ export function createRotateGizmo({ scene }) {
   //   null                     nothing changed
   function update(session, ray, clientX, clientY) {
     if (!session || !cur) return null;
+    if (session.id === 'trackball') {
+      // Moving the pointer turns the bone about the screen axes, by the pointer's movement.
+      const dx = clientX - session.last.x, dy = clientY - session.last.y;
+      session.last = { x: clientX, y: clientY };
+      if (dx === 0 && dy === 0) return null;
+      return { kind: 'turn', rd: freeTurn(dx, dy, cur.camRight, cur.camUp) };
+    }
     if (session.id === 'scale') {
       const d = Math.hypot(clientX - session.c.x, clientY - session.c.y);
       const factor = Math.min(MAX_SCALE, Math.max(MIN_SCALE, d / session.d0));

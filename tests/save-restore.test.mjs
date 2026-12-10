@@ -24,6 +24,7 @@ function richRig() {
   store.rotateBoneRest(armId, arm, qFromAxisAngle([0, 0, 1], 0.3));
   store.setPoseTransform(armId, spine, { rot: [0, 0, Math.sin(0.25), Math.cos(0.25)], shift: [0.05, 0, 0] });
   store.setPivot(armId, arm, [0, 0.1, 0]);
+  store.setBoneRoll(armId, arm, 0.4);
   return store;
 }
 
@@ -41,6 +42,7 @@ function assertSameRig(a, b) {
       assert.deepEqual(x.rot ?? null, y.rot ?? null);
       assert.deepEqual(x.poseShift ?? null, y.poseShift ?? null);
       assert.deepEqual(x.pivot ?? null, y.pivot ?? null);
+      assert.equal(x.roll ?? 0, y.roll ?? 0);
     }
     const pa = solveArmature(A[i]), pb = solveArmature(B[i]);
     for (const [id, s] of pa) {

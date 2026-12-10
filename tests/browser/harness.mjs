@@ -109,7 +109,7 @@ export async function openRig() {
         return {
           rest: JSON.stringify(arm.bones.map((b) => [b.head, b.tail])),
           pose: JSON.stringify(arm.bones.map((b) => [b.rot || null, b.poseShift || null])),
-          bones: arm.bones.map((b) => ({ name: b.name, head: b.head.slice(), tail: b.tail.slice(), rot: b.rot || null, shift: b.poseShift || null }))
+          bones: arm.bones.map((b) => ({ name: b.name, head: b.head.slice(), tail: b.tail.slice(), rot: b.rot || null, shift: b.poseShift || null, roll: b.roll || 0 }))
         };
       });
     },
