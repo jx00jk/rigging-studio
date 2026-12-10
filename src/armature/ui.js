@@ -6,7 +6,6 @@ import { createDirectManipulation } from './direct.js';
 import { createClassicManipulation } from './direct-classic.js';
 import { solveArmature, MIN_BONE_LENGTH } from './skeleton.js';
 import { ArmatureError } from './store.js';
-import { getSettings, setSetting } from './settings.js';
 import { vsub, vlen } from './math.js';
 
 const NUDGE = 0.05;     // meters (scene units) per nudge press
@@ -49,11 +48,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     showPoseNumbers: $('showPoseNumbers'),
     showLabels: $('showLabels'),
     showAxes: $('showAxes'),
-    gizmoToggle: $('gizmoToggle'),
-    optJointScale: $('optJointScale'),
-    optGizmoRow: $('optGizmoRow'),
-    optPivot: $('optPivot'),
-    optGizmoScale: $('optGizmoScale')
+    gizmoToggle: $('gizmoToggle')
   };
 
   let placing = null; // { armId, parentId, stage: 'head' | 'tail', head }
@@ -69,10 +64,6 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
   let gizmoOn = readGizmoPref();
   el.gizmoToggle.checked = gizmoOn;
   let direct = null;
-  const opts = getSettings();
-  el.optJointScale.checked = opts.jointScale;
-  el.optPivot.value = opts.rotatePivot;
-  el.optGizmoScale.checked = opts.gizmoScale;
   const shouldHandle = () => !placing && !isPainting();
   function mountDirect() {
     if (direct) direct.dispose();
@@ -245,7 +236,6 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
       ? mode !== 'edit' || !activeBone || !el.showPoseNumbers.checked
       : mode !== 'pose' || !activeBone;
     el.showPoseNumbers.closest('label').hidden = !gizmoOn;
-    el.optGizmoRow.hidden = !gizmoOn;
     // Reset is reachable in any mode while the character is posed (the bind error points here).
     const posedArmId = store.getSelection().armatureId;
     el.resetPoseBtn.disabled = !(posedArmId && store.isPosed(posedArmId));
@@ -515,12 +505,6 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
   el.showAxes.addEventListener('change', render);
 
   // The gizmo option: switches the manipulation system and remembers the choice.
-  // Manipulation options. Changing one rebuilds the active manipulator, so the change applies at once.
-  const applyOption = (key, value) => { setSetting(key, value); mountDirect(); render(); };
-  el.optJointScale.addEventListener('change', () => applyOption('jointScale', el.optJointScale.checked));
-  el.optPivot.addEventListener('change', () => applyOption('rotatePivot', el.optPivot.value));
-  el.optGizmoScale.addEventListener('change', () => applyOption('gizmoScale', el.optGizmoScale.checked));
-
   el.gizmoToggle.addEventListener('change', () => {
     gizmoOn = el.gizmoToggle.checked;
     saveGizmoPref(gizmoOn);

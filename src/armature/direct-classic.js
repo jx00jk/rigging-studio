@@ -12,8 +12,6 @@
 import * as THREE from 'three';
 import { vsub, vadd, vscale, vlen } from './math.js';
 import { solveArmature } from './skeleton.js';
-import { lengthKeptTarget } from './joint.js';
-import { getSettings } from './settings.js';
 
 const HANDLE_PX = 26;   // hit radius around a handle, in CSS pixels
 const BODY_PX = 22;     // hit distance from the bone's centre line
@@ -193,15 +191,10 @@ export function createClassicManipulation({ viewport, store, container, shouldHa
     if (!drag) return;
     try {
       if (drag.kind === 'endpoint') {
-        let p = planePoint(e.clientX, e.clientY, drag.origin);
+        const p = planePoint(e.clientX, e.clientY, drag.origin);
         if (!p) return;
-        // Joint scaling off: the joint slides over the sphere around the far end, keeping the length.
-        if (!getSettings().jointScale) {
-          const arm = store.getState().armatures.find((a) => a.id === drag.armId);
-          p = lengthKeptTarget(arm, drag.boneId, drag.end, p);
-        }
-        // Same joint solver as the gizmo: the joint lands under the finger, the far end stays put.
-        store.dragJoint(drag.armId, drag.boneId, drag.end, p, drag.gesture);
+        const next = vadd(drag.startRest, vsub(p, drag.origin));
+        store.setBonePoints(drag.armId, drag.boneId, { [drag.end]: next }, drag.gesture);
       } else if (drag.kind === 'move') {
         const p = planePoint(e.clientX, e.clientY, drag.origin);
         if (!p) return;
