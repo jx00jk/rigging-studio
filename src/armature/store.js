@@ -480,6 +480,17 @@ export function createArmatureStore(initial = null) {
       }, gesture);
     },
 
+    // Edit mode: turns several bones' rest shapes by rd about one fixed point (the group's centre).
+    // Each bone is turned once; connected children turn with their parent. The pose is untouched.
+    rotateBones(armId, boneIds, rd, centre, gesture = null) {
+      commit((s) => {
+        const arm = findArmature(s, armId);
+        const q = qnorm(rd);
+        const seen = new Set();
+        for (const id of boneIds) turnRestWithConnected(arm, findBone(arm, id), q, centre, seen);
+      }, gesture);
+    },
+
     // Edit mode turn: rotates the bone's rest shape by the world rotation rd about its middle.
     // Length is kept, connected children turn with it, and the pose is never changed.
     rotateBoneRest(armId, boneId, rd, gesture = null) {

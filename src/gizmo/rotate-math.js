@@ -45,12 +45,18 @@ export function gizmoAxes(solvedBone) {
 }
 
 // Pose (rotation + translation) after turning the bone by the world rotation Rd about its pivot.
-export function turnedPose(armature, boneId, Rd, solved = solveArmature(armature)) {
+// Pose of one bone turned by Rd about a fixed world point (a group turn uses one shared point).
+export function turnedPoseAbout(armature, boneId, Rd, centre, solved = solveArmature(armature)) {
   const f = boneFrames(armature, solved, boneId);
-  const c = transformPoint(f.W, f.pivotLocal);
-  const about = compose(Rd, vsub(c, qrotate(Rd, c)));   // rotation about the world point c
+  const about = compose(Rd, vsub(centre, qrotate(Rd, centre)));   // rotation about the world point
   const Mnew = mmul(rigidInverse(f.A), mmul(about, f.W));
   return { rot: qnorm(qFromMatrix(Mnew)), shift: translationOf(Mnew) };
+}
+
+// Pose of one bone turned by Rd about its own pivot.
+export function turnedPose(armature, boneId, Rd, solved = solveArmature(armature)) {
+  const f = boneFrames(armature, solved, boneId);
+  return turnedPoseAbout(armature, boneId, Rd, transformPoint(f.W, f.pivotLocal), solved);
 }
 
 // Pose (rotation + translation) after moving the bone by a world delta. Only the pose changes:

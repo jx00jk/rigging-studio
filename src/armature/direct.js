@@ -24,7 +24,7 @@ import { solveArmature, boneLength } from './skeleton.js';
 import { boneGeometry } from './view.js';
 import { createMoveGizmo } from '../gizmo/move.js';
 import { createRotateGizmo } from '../gizmo/rotate.js';
-import { gizmoAxes, turnedPose, movedPose, pivotWorld } from '../gizmo/rotate-math.js';
+import { gizmoAxes, turnedPose, turnedPoseAbout, movedPose, pivotWorld } from '../gizmo/rotate-math.js';
 import { createTrail } from '../gizmo/trail.js';
 
 const HANDLE_PX = 26;          // hit radius around a joint, in CSS pixels
@@ -384,7 +384,11 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
         if (mode !== 'edit') return false;
         drag = { kind: 'scale', armId: hit.armId, boneId: hit.boneId, session, head0: bone.head.slice(), tail0: bone.tail.slice(), gesture, trailFrom };
       } else {
-        drag = { kind: 'turn', mode, armId: hit.armId, boneId: hit.boneId, session, gesture, trailFrom };
+        // The centre is fixed at the start, so a group turn keeps turning about the same point.
+        const centre = mode === 'edit'
+          ? [0, 1, 2].map((i) => (bone.head[i] + bone.tail[i]) / 2)
+          : pivotWorld(arm, bone.id, solveArmature(arm));
+        drag = { kind: 'turn', mode, armId: hit.armId, boneId: hit.boneId, session, gesture, trailFrom, centre };
       }
     } else {
       return false;
@@ -423,9 +427,18 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       } else if (drag.kind === 'turn') {
         const res = rotateGizmo.update(drag.session, rayAt(e.clientX, e.clientY), e.clientX, e.clientY);
         if (!res || res.kind !== 'turn') return;
+        const sel = store.getSelection();
+        const group = sel.armatureId === drag.armId && sel.boneIds.length > 1 && sel.boneIds.includes(drag.boneId);
         if (drag.mode === 'edit') {
           // Edit: the rest shape turns; the pose is never touched.
-          store.rotateBoneRest(drag.armId, drag.boneId, res.rd, drag.gesture);
+          if (group) store.rotateBones(drag.armId, sel.boneIds, res.rd, drag.centre, drag.gesture);
+          else store.rotateBoneRest(drag.armId, drag.boneId, res.rd, drag.gesture);
+        } else if (group) {
+          // Pose group: each bone with no selected parent turns about the shared centre; children follow.
+          for (const id of poseRoots(currentArm(drag.armId), sel.boneIds)) {
+            const arm = currentArm(drag.armId);
+            store.setPoseTransform(drag.armId, id, turnedPoseAbout(arm, id, res.rd, drag.centre, solveArmature(arm)), drag.gesture);
+          }
         } else {
           // Read the armature each time, so every step builds on the pose the store holds.
           const arm = currentArm(drag.armId);
