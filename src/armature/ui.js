@@ -72,7 +72,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
       : createClassicManipulation({ viewport, store, container, shouldHandle });
   }
   mountDirect();
-  const modesFor = () => (gizmoOn ? ['object', 'edit'] : ['object', 'edit', 'pose']);
+  const modesFor = () => ['object', 'edit', 'pose'];
   let statusText = '';
 
   // ---------- helpers ----------
@@ -233,7 +233,7 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     }
     el.editSection.hidden = mode !== 'edit' || !activeBone;
     el.poseSection.hidden = gizmoOn
-      ? mode !== 'edit' || !activeBone || !el.showPoseNumbers.checked
+      ? mode !== 'pose' || !activeBone || !el.showPoseNumbers.checked
       : mode !== 'pose' || !activeBone;
     el.showPoseNumbers.closest('label').hidden = !gizmoOn;
     // Reset is reachable in any mode while the character is posed (the bind error points here).
@@ -508,7 +508,6 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
   el.gizmoToggle.addEventListener('change', () => {
     gizmoOn = el.gizmoToggle.checked;
     saveGizmoPref(gizmoOn);
-    if (gizmoOn && store.getMode() === 'pose') store.setMode('edit');
     mountDirect();
     render();
   });

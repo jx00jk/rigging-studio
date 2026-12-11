@@ -61,6 +61,16 @@ export function turnedPose(armature, boneId, Rd, solved = solveArmature(armature
   return { rot: qnorm(qFromMatrix(Mnew)), shift: translationOf(Mnew) };
 }
 
+// Pose (rotation + translation) after moving the bone by a world delta. Only the pose changes:
+// the rotation stays as it is and the translation grows by the delta, in the bone's own frame.
+// Children follow through the parent's posed frame; the rest pose is not touched.
+export function movedPose(armature, boneId, worldDelta, solved = solveArmature(armature)) {
+  const f = boneFrames(armature, solved, boneId);
+  const T = compose([0, 0, 0, 1], worldDelta);
+  const Mnew = mmul(rigidInverse(f.A), mmul(T, f.W));
+  return { rot: qnorm(qFromMatrix(Mnew)), shift: translationOf(Mnew) };
+}
+
 // New rest-frame pivot after moving the pivot by a world delta. The bone itself does not move.
 export function movedPivot(armature, boneId, worldDelta, solved = solveArmature(armature)) {
   const f = boneFrames(armature, solved, boneId);
