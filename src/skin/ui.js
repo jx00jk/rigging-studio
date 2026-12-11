@@ -172,6 +172,8 @@ export function mountSkinUI({ viewport, store, runtime, container, t, toast, fla
       return;
     }
     if (!flags.painting || e.button > 0 || !runtime.has() || !activeBone()) return;
+    // Only a press on the body paints. Elsewhere the camera keeps the touch, so the view can still turn.
+    if (!runtime.hitAt(ndcOf(e))) return;
     stroke = { pointerId: e.pointerId };
     viewport.controls.enabled = false;
     runtime.beginStroke();

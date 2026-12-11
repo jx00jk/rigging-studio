@@ -370,6 +370,23 @@ export function createSkinRuntime({ viewport, store, onChange = () => {} }) {
 
   // Paints at a pointer position (NDC). Picks the posed surface as it is displayed, then paints
   // the rest-pose vertices around the nearest rest point to the hit.
+  // True when the pointer (NDC) is over a skinned mesh. Used to decide whether a touch paints or turns the camera.
+  function hitAt(ndc) {
+    if (!activeBoneId) return false;
+    raycaster.setFromCamera(ndc, viewport.camera);
+    for (const entry of entries.values()) {
+      if (!entry.skinned) continue;
+      const pos = posedPositions(entry);
+      const probe = new THREE.Mesh(new THREE.BufferGeometry(), probeMaterial);
+      probe.geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      if (entry.restGeo.index) probe.geometry.setIndex(entry.restGeo.index);
+      const hit = raycaster.intersectObject(probe, false)[0];
+      probe.geometry.dispose();
+      if (hit) return true;
+    }
+    return false;
+  }
+
   function paintAt(ndc, { mode = 'add', radius, strength = 0.5, softness = 0.5 } = {}) {
     lastPaint = { hit: false, changed: 0, activeBoneId };
     if (!activeBoneId) return 0;
@@ -608,6 +625,7 @@ export function createSkinRuntime({ viewport, store, onChange = () => {} }) {
     mirrorAll,
     clearGroup,
     paintAt,
+    hitAt,
     // Debug/inspection: weights of every group for one mesh, keyed by bone id.
     weightsOf(key) {
       const e = entries.get(String(key));
