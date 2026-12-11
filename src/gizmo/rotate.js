@@ -64,6 +64,10 @@ export function createRotateGizmo({ scene }) {
   let activeId = null;     // part being dragged by this gizmo
   let busy = false;        // a part of the move gizmo is being dragged
   let arcMesh = null;      // yellow arc drawn during a drag
+  // The frame frozen at the start of a drag. While it is set, rings, the yellow arc and the turn axis
+  // all use it, so the ring's plane and axis cannot drift as the bone turns (no gyroscope feel).
+  let dragFrame = null;
+  const liveFrame = () => dragFrame || cur;
 
   // Ring basis (e1, e2, axis) with e1 x e2 = axis, so a positive angle is a right-hand turn.
   function basisFor(id, frame) {
@@ -114,7 +118,7 @@ export function createRotateGizmo({ scene }) {
     const mat = new THREE.MeshBasicMaterial({ color: ACTIVE_COLOR, transparent: true, opacity: 0.95, depthTest: false });
     arcMesh = new THREE.Mesh(geo, mat);
     arcMesh.renderOrder = 33;
-    const b = basisFor(id, cur);
+    const b = basisFor(id, liveFrame());
     arcMesh.quaternion.setFromRotationMatrix(basisMatrix(b.e1, b.e2, b.axis));
     group.add(arcMesh);
   }
@@ -126,7 +130,7 @@ export function createRotateGizmo({ scene }) {
     group.position.set(...frame.center);
     group.scale.setScalar(style.sizePx * frame.worldPerPx);
     for (const id of RING_IDS) {
-      const b = basisFor(id, frame);
+      const b = basisFor(id, liveFrame());
       parts[id].mesh.quaternion.setFromRotationMatrix(basisMatrix(b.e1, b.e2, b.axis));
     }
     refreshColours();
@@ -155,10 +159,10 @@ export function createRotateGizmo({ scene }) {
 
   // Screen distance from the pointer to a ring's outline (sampled).
   // Ring point at parameter t (radians in the ring's own plane), in world space.
-  function ringWorld(id, t) {
-    const b = basisFor(id, cur);
-    const R = RADIUS[id] * style.sizePx * cur.worldPerPx;
-    return add(cur.center, scale(add(scale(b.e1, Math.cos(t)), scale(b.e2, Math.sin(t))), R));
+  function ringWorld(id, t, frame = cur) {
+    const b = basisFor(id, frame);
+    const R = RADIUS[id] * style.sizePx * frame.worldPerPx;
+    return add(frame.center, scale(add(scale(b.e1, Math.cos(t)), scale(b.e2, Math.sin(t))), R));
   }
 
   // The ring point nearest the pointer on screen: { d (px), t (radians) }.
@@ -185,9 +189,9 @@ export function createRotateGizmo({ scene }) {
   }
 
   // How an arc runs on screen at parameter t: pixels per radian.
-  function ringTangentPx(id, t, toScreen) {
-    const a = toScreen(ringWorld(id, t - TANGENT_STEP));
-    const b = toScreen(ringWorld(id, t + TANGENT_STEP));
+  function ringTangentPx(id, t, toScreen, frame = cur) {
+    const a = toScreen(ringWorld(id, t - TANGENT_STEP, frame));
+    const b = toScreen(ringWorld(id, t + TANGENT_STEP, frame));
     return [(b.x - a.x) / (2 * TANGENT_STEP), (b.y - a.y) / (2 * TANGENT_STEP)];
   }
 
@@ -238,6 +242,7 @@ export function createRotateGizmo({ scene }) {
     // The pointer's hit on the rotation plane at the start: later steps are signed angles from it.
     const centre = cur.center.slice();
     const hit0 = ray ? planeHit(ray.origin, ray.dir, centre, b.axis) : null;
+    dragFrame = cur;
     return { id, basis: b, toScreen, start: t0, t: t0, last: { x: pointer.x, y: pointer.y }, swept: 0, centre, hit: hit0 };
   }
 
@@ -262,7 +267,7 @@ export function createRotateGizmo({ scene }) {
     let d = arcAngleStep(b.axis, session.centre, session.hit, hit);
     // A lost hit restarts the chain, so a later hit never measures an angle from a stale point (no jump).
     session.hit = hit;
-    if (d === null) d = arcStep(ringTangentPx(session.id, session.t, toScreen), delta);
+    if (d === null) d = arcStep(ringTangentPx(session.id, session.t, toScreen, dragFrame || cur), delta);
     if (!Number.isFinite(d) || Math.abs(d) < 1e-12) return null;
     session.t += d;
     session.swept += d;
@@ -272,6 +277,7 @@ export function createRotateGizmo({ scene }) {
 
   function end() {
     activeId = null;
+    dragFrame = null;
     clearArc();
     refreshColours();
   }

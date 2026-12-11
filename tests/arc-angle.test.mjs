@@ -68,3 +68,38 @@ test('tilted axis: the step rotates a point on the plane onto the pointer hit, a
 test('a near-centre hit gives no direction (no spin from noise at the centre)', () => {
   near(arcAngleStep([0, 0, 1], [0, 0, 0], [1e-9, 0, 0], [0, 1, 0]), 0);
 });
+
+// ---------- fixed-axis rings: no drift, no other axes ----------
+
+import { qmul } from '../src/armature/math.js';
+
+test('a ring turns about its own axis only: many steps compose to one turn about that axis', () => {
+  for (const axis of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
+    // Random-looking but fixed sequence of steps (the pointer wanders around the ring).
+    const steps = [0.3, -0.1, 0.7, 0.2, -0.4, 0.5, 0.05, 0.9];
+    let q = [0, 0, 0, 1];
+    for (const d of steps) q = qmul(axisTurn(axis, d), q);
+    const total = steps.reduce((a, b) => a + b, 0);
+    const expected = axisTurn(axis, total);
+    for (let i = 0; i < 4; i++) near(q[i], expected[i], 1e-9);
+    // The axis of the composed turn is the ring's axis (the other two components vanish).
+    const s = Math.hypot(q[0], q[1], q[2]);
+    for (let i = 0; i < 3; i++) if (Math.abs(axis[i]) < 0.5) near(q[i], 0, 1e-9);
+    assert.ok(s > 0);
+  }
+});
+
+test('a finger that wanders across 180 degrees and past 360 keeps turning smoothly (no jump)', () => {
+  const axis = [0, 0, 1], c = [0, 0, 0];
+  let prev = [1, 0, 0], total = 0, maxStep = 0;
+  for (let i = 1; i <= 800; i++) {
+    const t = (i / 800) * 2 * Math.PI * 1.25; // 1.25 turns
+    const hit = [Math.cos(t), Math.sin(t), 0];
+    const d = arcAngleStep(axis, c, prev, hit);
+    maxStep = Math.max(maxStep, Math.abs(d));
+    total += d;
+    prev = hit;
+  }
+  assert.ok(maxStep < 0.02, `no large steps, largest ${maxStep}`);
+  near(total, 2 * Math.PI * 1.25, 1e-6);
+});

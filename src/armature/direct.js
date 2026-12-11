@@ -277,10 +277,9 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       }
       const handle = moveGizmo.pick(clientX, clientY, toScreen);
       const part = rotateGizmo.pick(clientX, clientY, toScreen);
-      // An arc wins over an axis arrow that crosses it, so every part of every arc can be grabbed.
-      // The centre and the plane handles still come first.
-      const arrowAxis = handle === 'x' || handle === 'y' || handle === 'z';
-      if (part && (!handle || arrowAxis)) return { kind: 'rotate', part, armId: arm.id, boneId: bone.id };
+      // A press on a ring's band turns that ring, and only that ring. The move handles (arrows, plane
+      // squares, centre disk) take presses only where no ring is, so a ring can never translate the bone.
+      if (part) return { kind: 'rotate', part, armId: arm.id, boneId: bone.id };
       if (handle) return { kind: 'move', handle, armId: arm.id, boneId: bone.id };
     }
     // Bodies of the active armature (nearest first). A body press only selects the bone.
