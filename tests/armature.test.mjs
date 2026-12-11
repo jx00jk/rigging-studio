@@ -339,3 +339,18 @@ test('store: a bone is still selectable after toggling with additive', () => {
   store.selectBone(armId, a, { additive: true });
   assert.deepEqual(store.getSelection().boneIds, [b]);
 });
+
+test('a bone posed only by its Euler angles counts as posed (same as the bind check)', () => {
+  const store = createArmatureStore();
+  store.createArmature('Rig');
+  const armId = store.getState().activeArmatureId;
+  store.addBone(armId, { name: 'Spine', head: [0, 0, 0], tail: [0, 1, 0] });
+  // An older save: Euler pose present, no quaternion stored.
+  const st = JSON.parse(JSON.stringify(store.getState()));
+  st.armatures[0].bones[0].pose = [0, 0, 40];
+  delete st.armatures[0].bones[0].rot;
+  store.load(st);
+  assert.equal(store.isPosed(armId), true);
+  store.resetPose(armId);
+  assert.equal(store.isPosed(armId), false);
+});

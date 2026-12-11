@@ -596,7 +596,8 @@ export function createArmatureStore(initial = null) {
     isPosed(armId) {
       const arm = findArmature(state, armId);
       return arm.bones.some((b) => {
-        const q = b.rot || [0, 0, 0, 1];
+        // Same rule as poseQuat (skeleton.js): rot when present, otherwise the Euler pose.
+        const q = poseQuat(b);
         const s = b.poseShift || [0, 0, 0];
         const turned = Math.abs(q[0]) + Math.abs(q[1]) + Math.abs(q[2]) > 1e-9 || Math.abs(q[3] - 1) > 1e-9;
         return turned || s.some((v) => Math.abs(v) > 1e-9);
