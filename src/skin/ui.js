@@ -188,6 +188,8 @@ export function mountSkinUI({ viewport, store, runtime, container, t, toast, fla
   function endStroke() {
     stroke = null;
     viewport.controls.enabled = true;
+    // Auto-normalize, as in Blender: weight added to this bone is taken from the others.
+    if (runtime.has()) runtime.normalizeAfterStroke();
     scheduleSave();
     render();
   }

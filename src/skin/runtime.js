@@ -298,6 +298,13 @@ export function createSkinRuntime({ viewport, store, onChange = () => {} }) {
     refreshAll();
   }
 
+  // Called at the end of a paint stroke (the stroke already made its undo step): keeps every vertex's
+  // weights summing to 1, so weight added to one bone is taken from the others.
+  function normalizeAfterStroke() {
+    for (const e of entryList()) normalize(e.sm);
+    refreshAll();
+  }
+
   function smoothAll({ strength = 0.5, iterations = 2 } = {}) {
     checkpoint();
     for (const e of entryList()) smooth(e.sm, adjacencyOf(e), { strength, iterations });
@@ -626,6 +633,7 @@ export function createSkinRuntime({ viewport, store, onChange = () => {} }) {
     clearGroup,
     paintAt,
     hitAt,
+    normalizeAfterStroke,
     // Debug/inspection: weights of every group for one mesh, keyed by bone id.
     weightsOf(key) {
       const e = entries.get(String(key));
