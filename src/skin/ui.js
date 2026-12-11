@@ -77,8 +77,8 @@ export function mountSkinUI({ viewport, store, runtime, container, t, toast, fla
 
   el.bind.addEventListener('click', () => run(() => {
     const id = armId();
-    // Bind only from the rest pose: a posed bind would make the body jump at the moment of binding.
-    if (runtime.isPosed(id)) throw new Error(t('skin.bindPosed'));
+    // The weights are computed from the rest pose (restFrame), so a posed skeleton can be bound.
+    // The pose stays and the bound body follows it.
     const n = runtime.bind(id, { auto: true });
     if (!n) throw new Error(t('skin.needModelAndArm'));
     const bone = activeBone();
