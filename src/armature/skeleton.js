@@ -43,6 +43,25 @@ export function restFrame(bone) {
   return compose(q, bone.head);
 }
 
+// Pivot modes: 'center' (default), 'head', 'tail', or 'custom' (a stored bone.pivot point).
+// Old files have neither field; they behave as 'center', or as 'custom' when a pivot is stored.
+export const PIVOT_MODES = ['center', 'head', 'tail', 'custom'];
+
+export function pivotModeOf(bone) {
+  if (PIVOT_MODES.includes(bone.pivotMode)) return bone.pivotMode;
+  return bone.pivot ? 'custom' : 'center';
+}
+
+// The rotation centre in the bone's REST-frame coordinates (y runs along the bone).
+export function pivotLocalOf(bone) {
+  const mode = pivotModeOf(bone);
+  if (mode === 'custom' && bone.pivot) return [...bone.pivot];
+  const length = boneLength(bone);
+  if (mode === 'head') return [0, 0, 0];
+  if (mode === 'tail') return [0, length, 0];
+  return [0, length / 2, 0];
+}
+
 // Parents before children. Bones unreachable from a root (cycle) are rejected.
 export function topologicalOrder(armature) {
   const children = new Map();

@@ -97,10 +97,9 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     return m === 'edit' || m === 'pose' ? selectedBone() : null;
   }
 
-  // Where the gizmo sits and turns: the middle in edit mode, the pivot in pose mode.
+  // Where the gizmo sits and turns: the bone's pivot (centre, head or tail, or a custom point), in both modes.
   function gizmoCentre(arm, bone, solved) {
-    if (store.getMode() === 'pose') return pivotWorld(arm, bone.id, solved);
-    return middleOf(solved.get(bone.id).posed);
+    return pivotWorld(arm, bone.id, solved);
   }
 
   function currentArm(armId) {

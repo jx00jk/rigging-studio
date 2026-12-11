@@ -4,7 +4,7 @@
 import { createArmatureView } from './view.js';
 import { createDirectManipulation } from './direct.js';
 import { createClassicManipulation } from './direct-classic.js';
-import { solveArmature, MIN_BONE_LENGTH } from './skeleton.js';
+import { solveArmature, MIN_BONE_LENGTH, pivotModeOf } from './skeleton.js';
 import { ArmatureError } from './store.js';
 import { vsub, vlen } from './math.js';
 
@@ -40,6 +40,9 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     delRecBtn: $('boneDelRecBtn'),
     info: $('boneInfo'),
     editSection: $('editSection'),
+    pivotRow: $('pivotRow'),
+    pivotSelect: $('pivotSelect'),
+    pivotCustomOpt: $('pivotCustomOpt'),
     poseSection: $('poseSection'),
     poseX: $('poseX'),
     poseY: $('poseY'),
@@ -232,6 +235,12 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
       }
     }
     el.editSection.hidden = mode !== 'edit' || !activeBone;
+    // The pivot choice: centre, head, tail, or the stored custom point. Shown for the active bone.
+    el.pivotRow.hidden = !activeBone || mode === 'object';
+    if (activeBone) {
+      el.pivotCustomOpt.hidden = !activeBone.pivot;
+      el.pivotSelect.value = pivotModeOf(activeBone);
+    }
     el.poseSection.hidden = gizmoOn
       ? mode !== 'pose' || !activeBone || !el.showPoseNumbers.checked
       : mode !== 'pose' || !activeBone;
@@ -501,6 +510,16 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
   });
 
   el.showPoseNumbers.addEventListener('change', render);
+  el.pivotSelect.addEventListener('change', () => {
+    const sel = store.getSelection();
+    if (!sel.armatureId || !sel.activeBoneId) return;
+    try {
+      store.setPivotMode(sel.armatureId, sel.activeBoneId, el.pivotSelect.value);
+    } catch (err) {
+      toast(String(err.message || err), { error: true });
+    }
+    render();
+  });
   el.showLabels.addEventListener('change', render);
   el.showAxes.addEventListener('change', render);
 

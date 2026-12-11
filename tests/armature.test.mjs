@@ -7,7 +7,7 @@ import {
   vclose, qFromTo, qFromEulerDeg, qrotate, compose, rigidInverse, mmul,
   transformPoint, identity
 } from '../src/armature/math.js';
-import { solveArmature, worldToLocal, localToWorld, boneLength } from '../src/armature/skeleton.js';
+import { solveArmature, worldToLocal, localToWorld, boneLength, restFrame as restFrameOf, pivotLocalOf as pivotLocalOfTest, pivotModeOf } from '../src/armature/skeleton.js';
 import { createArmatureStore, mirrorName, ArmatureError } from '../src/armature/store.js';
 
 const close = (a, b, tol = 1e-6) => assert.ok(vclose(a, b, tol), `expected ${JSON.stringify(b)} got ${JSON.stringify(a)}`);
@@ -366,7 +366,10 @@ test('edit mode: turning a bone changes its Rest points and creates no Pose Tran
   const rd = qFromEulerDeg([0, 0, 90]);
   store.rotateBoneRest(armId, id, rd);
   const bone = store.getState().armatures[0].bones[0];
-  close(bone.tail, qrotate(rd, [0, 1, 0]));
+  // Default pivot is the bone's centre (0, 0.5, 0): the centre stays, the ends turn about it.
+  close(bone.head, [0.5, 0.5, 0]);
+  close(bone.tail, [-0.5, 0.5, 0]);
+  close(bone.tail.map((v, i) => (v + bone.head[i]) / 2), [0, 0.5, 0]);
   assert.equal(store.isPosed(armId), false, 'edit turn must not be recorded as a pose');
   assert.ok(!bone.rot || (bone.rot.every((v, i) => Math.abs(v - [0, 0, 0, 1][i]) < 1e-9)), 'rot stays identity');
 });
@@ -382,7 +385,11 @@ test('edit mode: a child connected at the tail follows the turned parent rigidly
   store.rotateBoneRest(armId, parent, rd);
   const [pb, cb] = store.getState().armatures[0].bones;
   close(cb.head, pb.tail, 1e-6);
-  close(cb.tail, qrotate(rd, [0, 2, 0]));
+  // The child turns about the parent's centre (0, 0.5, 0), as a rigid part of the chain.
+  const c = [0, 0.5, 0];
+  const turn = (p) => { const r = qrotate(rd, [p[0] - c[0], p[1] - c[1], p[2] - c[2]]); return [c[0] + r[0], c[1] + r[1], c[2] + r[2]]; };
+  close(cb.tail, turn([0, 2, 0]));
+  close(pb.tail, turn([0, 1, 0]));
 });
 
 test('pose mode: a pose turn does not change the Rest points', () => {
@@ -397,4 +404,96 @@ test('pose mode: a pose turn does not change the Rest points', () => {
   close(after.head, before.head);
   close(after.tail, before.tail);
   assert.equal(store.isPosed(armId), true);
+});
+
+// ---------- pivot modes ----------
+
+test('pivot modes: centre, head and tail select the rotation point; the bone itself is unchanged', () => {
+  const store = createArmatureStore();
+  store.createArmature('Rig');
+  const armId = store.getState().activeArmatureId;
+  const id = store.addBone(armId, { name: 'Arm', head: [0, 0, 0], tail: [0, 2, 0] });
+  const pivotOf = (mode) => {
+    store.setPivotMode(armId, id, mode);
+    const arm = store.getState().armatures[0];
+    const b = arm.bones[0];
+    return { head: b.head.slice(), tail: b.tail.slice(), point: pivotWorldOf(arm, id) };
+  };
+  close(pivotOf('center').point, [0, 1, 0]);
+  close(pivotOf('head').point, [0, 0, 0]);
+  close(pivotOf('tail').point, [0, 2, 0]);
+  const after = pivotOf('tail');
+  close(after.head, [0, 0, 0]); close(after.tail, [0, 2, 0]);
+});
+
+test('pivot: a stored custom point is used only in custom mode, and is kept for later', () => {
+  const store = createArmatureStore();
+  store.createArmature('Rig');
+  const armId = store.getState().activeArmatureId;
+  const id = store.addBone(armId, { name: 'Arm', head: [0, 0, 0], tail: [0, 2, 0] });
+  store.setPivot(armId, id, [0.5, 0, 0]);
+  assert.equal(store.getState().armatures[0].bones[0].pivotMode, 'custom');
+  store.setPivotMode(armId, id, 'head');
+  assert.equal(store.getState().armatures[0].bones[0].pivot[0], 0.5, 'custom point kept');
+  store.setPivotMode(armId, id, 'custom');
+  close(pivotWorldOf(store.getState().armatures[0], id), [0.5, 0, 0]);
+  store.resetPivot(armId, id);
+  const b = store.getState().armatures[0].bones[0];
+  assert.equal(b.pivot, null);
+  assert.equal(b.pivotMode, 'center');
+  assert.throws(() => store.setPivotMode(armId, id, 'custom'), /no custom pivot/);
+  assert.throws(() => store.setPivotMode(armId, id, 'bogus'), /unknown pivot mode/);
+});
+
+test('pivot: old files without pivotMode behave as before (centre, or the stored custom point)', () => {
+  const store = createArmatureStore();
+  store.createArmature('Rig');
+  const armId = store.getState().activeArmatureId;
+  store.addBone(armId, { name: 'Arm', head: [0, 0, 0], tail: [0, 2, 0] });
+  const st = JSON.parse(JSON.stringify(store.getState()));
+  delete st.armatures[0].bones[0].pivotMode;
+  store.load(st);
+  close(pivotWorldOf(store.getState().armatures[0], store.getState().armatures[0].bones[0].id), [0, 1, 0]);
+  st.armatures[0].bones[0].pivot = [0, 0, 0.3];
+  store.load(st);
+  close(pivotWorldOf(store.getState().armatures[0], store.getState().armatures[0].bones[0].id), [0, 0, 0.3]);
+});
+
+test('pivot survives save and restore, and a pivot-turned bone keeps its length', () => {
+  const store = createArmatureStore();
+  store.createArmature('Rig');
+  const armId = store.getState().activeArmatureId;
+  const id = store.addBone(armId, { name: 'Arm', head: [0, 0, 0], tail: [0, 2, 0] });
+  store.setPivotMode(armId, id, 'tail');
+  store.setMode('edit');
+  store.rotateBoneRest(armId, id, qFromEulerDeg([0, 0, 40]));
+  const saved = JSON.parse(JSON.stringify(store.getState()));
+  const restored = createArmatureStore();
+  restored.load(saved);
+  const b = restored.getState().armatures[0].bones[0];
+  assert.equal(b.pivotMode, 'tail');
+  assert.ok(Math.abs(Math.hypot(...b.tail.map((v, i) => v - b.head[i])) - 2) < 1e-6, 'length kept');
+  // Tail pivot: the tail stays put when the bone turns, and the head swings about it.
+  close(b.tail, [0, 2, 0]);
+});
+
+// World position of the bone's pivot (rest pose, no pose transform).
+function pivotWorldOf(arm, boneId) {
+  const solved = solveArmature(arm);
+  const bone = arm.bones.find((x) => x.id === boneId);
+  const local = pivotLocalOfTest(bone);
+  return transformPoint(restFrameOf(bone), local);
+}
+
+test('pivot mode change can be undone and redone', () => {
+  const store = createArmatureStore();
+  store.createArmature('Rig');
+  const armId = store.getState().activeArmatureId;
+  const id = store.addBone(armId, { name: 'Arm', head: [0, 0, 0], tail: [0, 2, 0] });
+  store.setPivotMode(armId, id, 'tail');
+  assert.equal(store.getState().armatures[0].bones[0].pivotMode, 'tail');
+  store.undo();
+  assert.equal(pivotModeOf(store.getState().armatures[0].bones[0]), 'center');
+  store.redo();
+  assert.equal(store.getState().armatures[0].bones[0].pivotMode, 'tail');
 });

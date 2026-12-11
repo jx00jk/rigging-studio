@@ -3,7 +3,7 @@
 // undo history, and notifies listeners. Selection and mode are not undoable.
 
 import { solveJointDrag } from './joint.js';
-import { MIN_BONE_LENGTH, boneLength, boneDirection, restFrame, poseQuat, solveArmature } from './skeleton.js';
+import { MIN_BONE_LENGTH, boneLength, boneDirection, restFrame, poseQuat, solveArmature, pivotLocalOf, pivotModeOf, PIVOT_MODES } from './skeleton.js';
 import { qFromEulerDeg as qFromEulerDegLocal, qrotate as qrotateLocal, eulerDegFromQuat, qnorm, qFromMatrix, compose, mmul, rigidInverse, transformPoint } from './math.js';
 
 const HISTORY_LIMIT = 100;
@@ -442,7 +442,8 @@ export function createArmatureStore(initial = null) {
           pose: [...(src.pose || [0, 0, 0])],
           rot: src.rot ? [...src.rot] : null,
           poseShift: src.poseShift ? [...src.poseShift] : null,
-          pivot: src.pivot ? [...src.pivot] : null
+          pivot: src.pivot ? [...src.pivot] : null,
+          pivotMode: src.pivotMode
         });
         return id;
       });
@@ -490,7 +491,7 @@ export function createArmatureStore(initial = null) {
       commit((s) => {
         const arm = findArmature(s, armId);
         const bone = findBone(arm, boneId);
-        const centre = bone.pivot ? transformPoint(restFrame(bone), bone.pivot) : bone.head.slice();
+        const centre = transformPoint(restFrame(bone), pivotLocalOf(bone));
         rotateWithConnected(arm, bone, rd, centre, new Set());
       }, gesture);
     },
@@ -577,7 +578,8 @@ export function createArmatureStore(initial = null) {
           pose: [src.pose?.[0] ?? 0, -(src.pose?.[1] ?? 0), -(src.pose?.[2] ?? 0)],
           rot: mirroredRot(src, shape, axis),
           poseShift: mirroredShift(src, shape, axis),
-          pivot: mirroredPivot(src, shape, axis)
+          pivot: mirroredPivot(src, shape, axis),
+          pivotMode: src.pivotMode
         });
         return id;
       });
@@ -605,19 +607,33 @@ export function createArmatureStore(initial = null) {
       }, gesture);
     },
 
-    // Pivot: the point the bone turns around in pose mode, in the bone's rest-frame coordinates.
+    // Pivot: the point the bone turns around, in the bone's rest-frame coordinates. A custom point.
     setPivot(armId, boneId, point, gesture = null) {
       commit((s) => {
         const bone = findBone(findArmature(s, armId), boneId);
         if (!point.every((v) => Number.isFinite(v))) throw new ArmatureError('badPivot', 'pivot must be finite');
         bone.pivot = [point[0], point[1], point[2]];
+        bone.pivotMode = 'custom';
       }, gesture);
     },
 
-    // Puts the pivot back on the bone's head (the joint).
+    // Chooses the pivot: 'center' (middle), 'head', 'tail', or 'custom' (needs a stored point).
+    // Only the rotation centre changes; the bone's head, tail, length and parent links stay as they are.
+    setPivotMode(armId, boneId, mode, gesture = null) {
+      if (!PIVOT_MODES.includes(mode)) throw new ArmatureError('badPivotMode', 'unknown pivot mode');
+      commit((s) => {
+        const bone = findBone(findArmature(s, armId), boneId);
+        if (mode === 'custom' && !bone.pivot) throw new ArmatureError('noPivot', 'no custom pivot is stored');
+        bone.pivotMode = mode;
+      }, gesture);
+    },
+
+    // Puts the pivot back to the bone's centre (the default).
     resetPivot(armId, boneId) {
       commit((s) => {
-        findBone(findArmature(s, armId), boneId).pivot = null;
+        const bone = findBone(findArmature(s, armId), boneId);
+        bone.pivot = null;
+        bone.pivotMode = 'center';
       });
     },
 

@@ -116,6 +116,17 @@
         <pre id="boneInfo" class="info"></pre>
       </div>
 
+      <div id="pivotRow" class="section" hidden>
+        <label class="field"><span>نقطة الدوران (Pivot)</span>
+          <select id="pivotSelect">
+            <option value="center">مركز العظمة</option>
+            <option value="head">مفصل البداية (Head)</option>
+            <option value="tail">مفصل النهاية (Tail)</option>
+            <option value="custom" id="pivotCustomOpt" hidden>نقطة مخصصة</option>
+          </select>
+        </label>
+      </div>
+
       <div id="editSection" class="section" hidden>
         <div class="section-title" data-i18n="arm.move">نقل (0.05)</div>
         <div class="pad">

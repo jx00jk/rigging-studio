@@ -5,7 +5,7 @@
 //   M = poseTransform(bone) = rotation followed by the stored translation (rest-frame coordinates).
 // The pivot is a rest-frame point p. Its world position is W(p). Turns happen about that point.
 
-import { solveArmature, restFrame, poseTransform } from '../armature/skeleton.js';
+import { solveArmature, restFrame, poseTransform, pivotLocalOf } from '../armature/skeleton.js';
 import {
   mmul, rigidInverse, transformPoint, compose, qFromMatrix, qnorm, qFromAxisAngle, qrotate,
   translationOf, identity, vsub, qmul
@@ -22,8 +22,7 @@ export function boneFrames(armature, solved, boneId) {
   const M = poseTransform(bone);
   // Default rotation centre: the middle of the bone (rest-frame y runs along the bone).
   // A stored pivot, if any, overrides it.
-  const length = Math.hypot(bone.tail[0] - bone.head[0], bone.tail[1] - bone.head[1], bone.tail[2] - bone.head[2]);
-  return { bone, A, M, W: mmul(A, M), pivotLocal: bone.pivot || [0, length / 2, 0] };
+  return { bone, A, M, W: mmul(A, M), pivotLocal: pivotLocalOf(bone) };
 }
 
 // World position of the pivot in the current pose.
@@ -105,3 +104,40 @@ export function arcStep(tangent, delta) {
   if (tt < ARC_MIN_TANGENT_SQ) return 0;
   return (delta[0] * tangent[0] + delta[1] * tangent[1]) / tt;
 }
+
+// ---------- arc angle (pointer on the rotation plane) ----------
+
+// Where the pointer's ray meets the plane through `centre` with normal `axis`. Null when the ray is
+// (nearly) parallel to the plane, because then the hit point slides away and the angle is not usable.
+export function planeHit(origin, dir, centre, axis) {
+  const den = dir[0] * axis[0] + dir[1] * axis[1] + dir[2] * axis[2];
+  if (Math.abs(den) < ARC_MIN_FACING) return null;
+  const t = ((centre[0] - origin[0]) * axis[0] + (centre[1] - origin[1]) * axis[1] + (centre[2] - origin[2]) * axis[2]) / den;
+  return [origin[0] + t * dir[0], origin[1] + t * dir[1], origin[2] + t * dir[2]];
+}
+
+// Signed angle (radians) that turns vector u onto vector v about `axis`: positive is a right-handed
+// turn about the axis. Both vectors are taken from the centre. Returns 0 when either is too short to
+// have a direction (the pointer is on the centre), so a step near the centre never jumps.
+export function signedAngleAbout(axis, u, v) {
+  const lu = Math.hypot(u[0], u[1], u[2]), lv = Math.hypot(v[0], v[1], v[2]);
+  if (lu < ARC_MIN_RADIUS || lv < ARC_MIN_RADIUS) return 0;
+  const cx = u[1] * v[2] - u[2] * v[1], cy = u[2] * v[0] - u[0] * v[2], cz = u[0] * v[1] - u[1] * v[0];
+  const sin = (cx * axis[0] + cy * axis[1] + cz * axis[2]) / (lu * lv);
+  const cos = (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (lu * lv);
+  return Math.atan2(sin, cos);
+}
+
+// Angle step from the previous pointer hit to the current one, around the arc's axis.
+// Returns null when either hit is missing, so the caller can fall back to the screen tangent.
+export function arcAngleStep(axis, centre, prevHit, curHit) {
+  if (!prevHit || !curHit) return null;
+  const u = [prevHit[0] - centre[0], prevHit[1] - centre[1], prevHit[2] - centre[2]];
+  const v = [curHit[0] - centre[0], curHit[1] - centre[1], curHit[2] - centre[2]];
+  return signedAngleAbout(axis, u, v);
+}
+
+// Facing limits: below this dot product the pointer ray is too close to the plane.
+const ARC_MIN_FACING = 0.25;
+// Pointer hits closer than this (world units) to the centre give no direction.
+const ARC_MIN_RADIUS = 1e-6;

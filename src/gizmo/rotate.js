@@ -13,7 +13,7 @@
 
 import * as THREE from 'three';
 import { rayPlaneHit, distanceToSegment, dot, add, scale } from './geometry.js';
-import { axisTurn, arcStep } from './rotate-math.js';
+import { axisTurn, arcStep, planeHit, arcAngleStep } from './rotate-math.js';
 
 const TANGENT_STEP = 1e-3;   // radians used to measure how an arc runs on screen
 
@@ -235,7 +235,10 @@ export function createRotateGizmo({ scene }) {
     activeId = id;
     refreshColours();
     drawArc(id, t0, 0);
-    return { id, basis: b, toScreen, start: t0, t: t0, last: { x: pointer.x, y: pointer.y }, swept: 0 };
+    // The pointer's hit on the rotation plane at the start: later steps are signed angles from it.
+    const centre = cur.center.slice();
+    const hit0 = ray ? planeHit(ray.origin, ray.dir, centre, b.axis) : null;
+    return { id, basis: b, toScreen, start: t0, t: t0, last: { x: pointer.x, y: pointer.y }, swept: 0, centre, hit: hit0 };
   }
 
   // Returns what the drag did since the last update:
@@ -249,12 +252,18 @@ export function createRotateGizmo({ scene }) {
       const factor = Math.min(MAX_SCALE, Math.max(MIN_SCALE, d / session.d0));
       return { kind: 'scale', factor };
     }
-    // Only the pointer's movement along the arc on screen turns it (see arcStep). No ray, no flips.
+    // The turn is the signed angle, about the arc's own axis, from the pointer's previous hit on the
+    // rotation plane to its current hit, both measured from the centre. When the ray is too close to
+    // the plane to hit it reliably, the step falls back to the pointer's movement along the arc on screen.
     const { basis: b, toScreen } = session;
     const delta = [clientX - session.last.x, clientY - session.last.y];
     session.last = { x: clientX, y: clientY };
-    const d = arcStep(ringTangentPx(session.id, session.t, toScreen), delta);
-    if (Math.abs(d) < 1e-12) return null;
+    const hit = ray ? planeHit(ray.origin, ray.dir, session.centre, b.axis) : null;
+    let d = arcAngleStep(b.axis, session.centre, session.hit, hit);
+    // A lost hit restarts the chain, so a later hit never measures an angle from a stale point (no jump).
+    session.hit = hit;
+    if (d === null) d = arcStep(ringTangentPx(session.id, session.t, toScreen), delta);
+    if (!Number.isFinite(d) || Math.abs(d) < 1e-12) return null;
     session.t += d;
     session.swept += d;
     drawArc(session.id, session.start, session.swept);
