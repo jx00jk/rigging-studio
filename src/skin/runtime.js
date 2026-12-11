@@ -10,7 +10,7 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { solveArmature, restFrame, poseQuat } from '../armature/skeleton.js';
 import { mirrorName } from '../armature/store.js';
 import {
-  createSkinMesh, ensureGroup, pruneGroups, autoWeights, normalize, smooth, buildAdjacency, islandsOf,
+  createSkinMesh, ensureGroup, pruneGroups, autoWeights, normalize, normalizeDown, smooth, buildAdjacency, islandsOf,
   buildMirrorMap, mirrorWeights, brushStamp, toInfluences, groupValues,
   serializeSkinMesh, deserializeSkinMesh
 } from './data.js';
@@ -301,7 +301,7 @@ export function createSkinRuntime({ viewport, store, onChange = () => {} }) {
   // Called at the end of a paint stroke (the stroke already made its undo step): keeps every vertex's
   // weights summing to 1, so weight added to one bone is taken from the others.
   function normalizeAfterStroke() {
-    for (const e of entryList()) normalize(e.sm);
+    for (const e of entryList()) normalizeDown(e.sm);
     refreshAll();
   }
 

@@ -65,6 +65,20 @@ export function setVertexWeight(sm, v, boneId, value) {
 }
 
 // Scales every unlocked group so each vertex totals 1 (locked groups keep their share).
+// Scales weights down only where a vertex's total is above 1. Unlike normalize(), it never scales a
+// vertex up, so weight removed from one bone stays removed.
+export function normalizeDown(sm) {
+  for (let v = 0; v < sm.vertexCount; v++) {
+    const { free, locked } = sums(sm, v);
+    const room = Math.max(0, 1 - locked);
+    if (free <= room + EPS) continue;
+    const k = room / free;
+    for (const [id, arr] of sm.groups) {
+      if (!sm.locked.has(id)) arr[v] *= k;
+    }
+  }
+}
+
 export function normalize(sm) {
   for (let v = 0; v < sm.vertexCount; v++) {
     const { free, locked } = sums(sm, v);
