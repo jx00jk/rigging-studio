@@ -354,3 +354,47 @@ test('a bone posed only by its Euler angles counts as posed (same as the bind ch
   store.resetPose(armId);
   assert.equal(store.isPosed(armId), false);
 });
+
+// ---------- Edit vs Pose separation ----------
+
+test('edit mode: turning a bone changes its Rest points and creates no Pose Transform', () => {
+  const store = createArmatureStore();
+  store.createArmature('Rig');
+  const armId = store.getState().activeArmatureId;
+  const id = store.addBone(armId, { name: 'Arm', head: [0, 0, 0], tail: [0, 1, 0] });
+  store.setMode('edit');
+  const rd = qFromEulerDeg([0, 0, 90]);
+  store.rotateBoneRest(armId, id, rd);
+  const bone = store.getState().armatures[0].bones[0];
+  close(bone.tail, qrotate(rd, [0, 1, 0]));
+  assert.equal(store.isPosed(armId), false, 'edit turn must not be recorded as a pose');
+  assert.ok(!bone.rot || (bone.rot.every((v, i) => Math.abs(v - [0, 0, 0, 1][i]) < 1e-9)), 'rot stays identity');
+});
+
+test('edit mode: a child connected at the tail follows the turned parent rigidly', () => {
+  const store = createArmatureStore();
+  store.createArmature('Rig');
+  const armId = store.getState().activeArmatureId;
+  const parent = store.addBone(armId, { name: 'Spine', head: [0, 0, 0], tail: [0, 1, 0] });
+  const child = store.addBone(armId, { name: 'Head', head: [0, 1, 0], tail: [0, 2, 0], parent });
+  store.setMode('edit');
+  const rd = qFromEulerDeg([0, 0, 30]);
+  store.rotateBoneRest(armId, parent, rd);
+  const [pb, cb] = store.getState().armatures[0].bones;
+  close(cb.head, pb.tail, 1e-6);
+  close(cb.tail, qrotate(rd, [0, 2, 0]));
+});
+
+test('pose mode: a pose turn does not change the Rest points', () => {
+  const store = createArmatureStore();
+  store.createArmature('Rig');
+  const armId = store.getState().activeArmatureId;
+  const id = store.addBone(armId, { name: 'Arm', head: [0, 0, 0], tail: [0, 1, 0] });
+  store.setMode('pose');
+  const before = store.getState().armatures[0].bones[0];
+  store.setPoseTransform(armId, id, { rot: qFromEulerDeg([0, 0, 40]), shift: [0, 0, 0] });
+  const after = store.getState().armatures[0].bones[0];
+  close(after.head, before.head);
+  close(after.tail, before.tail);
+  assert.equal(store.isPosed(armId), true);
+});

@@ -359,10 +359,15 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       } else if (drag.kind === 'turn') {
         const res = rotateGizmo.update(drag.session, rayAt(e.clientX, e.clientY), e.clientX, e.clientY);
         if (!res || res.kind !== 'turn') return;
-        // Read the armature each time, so every step builds on the pose the store holds.
-        const arm = currentArm(drag.armId);
-        const solved = solveArmature(arm);
-        store.setPoseTransform(drag.armId, drag.boneId, turnedPose(arm, drag.boneId, res.rd, solved), drag.gesture);
+        if (store.getMode() === 'edit') {
+          // Edit mode changes the Rest Transform (head/tail), never the Pose Transform.
+          store.rotateBoneRest(drag.armId, drag.boneId, res.rd, drag.gesture);
+        } else {
+          // Read the armature each time, so every step builds on the pose the store holds.
+          const arm = currentArm(drag.armId);
+          const solved = solveArmature(arm);
+          store.setPoseTransform(drag.armId, drag.boneId, turnedPose(arm, drag.boneId, res.rd, solved), drag.gesture);
+        }
       } else if (drag.kind === 'scale') {
         const res = rotateGizmo.update(drag.session, rayAt(e.clientX, e.clientY), e.clientX, e.clientY);
         if (!res || res.kind !== 'scale') return;

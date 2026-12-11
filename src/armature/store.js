@@ -173,6 +173,23 @@ function translateWithConnected(arm, bone, worldDelta, seen, solved) {
   for (const child of connected) translateWithConnected(arm, child, worldDelta, seen, solved);
 }
 
+// Rigid turn of a bone's rest points about `centre`, and of the children connected at its tail.
+// Each connected child's head sits on this bone's old tail, so it turns to the new tail as well.
+function rotateWithConnected(arm, bone, rd, centre, seen) {
+  if (seen.has(bone.id)) return;
+  seen.add(bone.id);
+  const oldTail = bone.tail.slice();
+  const connected = arm.bones.filter((c) => c.parent === bone.id && sameSpot(c.head, oldTail));
+  const turn = (p) => {
+    const d = [p[0] - centre[0], p[1] - centre[1], p[2] - centre[2]];
+    const r = qrotateLocal(rd, d);
+    return [centre[0] + r[0], centre[1] + r[1], centre[2] + r[2]];
+  };
+  bone.head = turn(bone.head);
+  bone.tail = turn(bone.tail);
+  for (const child of connected) rotateWithConnected(arm, child, rd, centre, seen);
+}
+
 export function createArmatureStore(initial = null) {
   let state = initial ? cloneState(initial) : emptyState();
   // Gesture key: consecutive commits with the same key (one drag) share one undo step.
@@ -463,6 +480,18 @@ export function createArmatureStore(initial = null) {
         const arm = findArmature(s, armId);
         const solved = solveArmature(arm);
         translateWithConnected(arm, findBone(arm, boneId), delta, new Set(), solved);
+      }, gesture);
+    },
+
+    // Edit mode turn: rotates the bone's REST points (head/tail) about its pivot, with the connected
+    // subtree turning rigidly with it. Writes no Pose Transform; Rest Transform is what changes.
+    // rd is a world-space quaternion [x,y,z,w]; the armature's rest space is used directly.
+    rotateBoneRest(armId, boneId, rd, gesture = null) {
+      commit((s) => {
+        const arm = findArmature(s, armId);
+        const bone = findBone(arm, boneId);
+        const centre = bone.pivot ? transformPoint(restFrame(bone), bone.pivot) : bone.head.slice();
+        rotateWithConnected(arm, bone, rd, centre, new Set());
       }, gesture);
     },
 
