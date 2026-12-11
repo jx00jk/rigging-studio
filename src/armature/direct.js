@@ -392,6 +392,19 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
   }
 
   // Capture phase: runs before OrbitControls sees the pointer, so a gizmo drag never rotates the camera.
+  // True when the pointer is within the gizmo's circle (plus a margin) around the active bone.
+  const GIZMO_BLOCK_PX = 110;
+  function nearGizmo(x, y) {
+    const sel = store.getSelection();
+    if (!sel.armatureId || !sel.activeBoneId) return false;
+    const arm = store.getState().armatures.find((a) => a.id === sel.armatureId);
+    const bone = arm && arm.bones.find((b) => b.id === sel.activeBoneId);
+    if (!bone) return false;
+    const ends = posedEnds(arm, bone);
+    const a = toScreen(ends.head), b = toScreen(ends.tail);
+    return Math.hypot(x - (a.x + b.x) / 2, y - (a.y + b.y) / 2) <= GIZMO_BLOCK_PX;
+  }
+
   function onDown(e) {
     pointers++;
     if (pointers > 1) {
@@ -401,7 +414,15 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     }
     if (!shouldHandle() || e.button > 0) return;
     const hit = hitTest(e.clientX, e.clientY);
-    if (!hit) return;
+    if (!hit) {
+      // A press inside the gizmo but off its arcs must not turn the camera: the view would swing
+      // while the user is aiming at the bone. The camera is re-enabled when the finger lifts.
+      if (nearGizmo(e.clientX, e.clientY)) {
+        viewport.controls.enabled = false;
+        e.stopPropagation();
+      }
+      return;
+    }
     if (!startDrag(hit, e)) return;
     viewport.controls.enabled = false;
     e.stopPropagation();
