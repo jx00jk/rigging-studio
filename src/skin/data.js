@@ -278,7 +278,6 @@ export function autoWeights(sm, positions, bones, { smoothIterations = 0, adjace
   const n = sm.vertexCount;
   const raw = bones.map(() => new Float32Array(n));
   const indexOf = new Map(bones.map((b, i) => [b.id, i]));
-  const blendR = blend ?? defaultBlend();
   const allowed = islands ? allowedBonesPerIsland(positions, bones, islands) : null;
   const B = bones.length;
   const partSize = islands ? new Int32Array(islands.count) : null;
@@ -320,23 +319,37 @@ export function autoWeights(sm, positions, bones, { smoothIterations = 0, adjace
     }
   }
 
-  // Pass 2: write the weights (joint blend is applied on top, as before).
+  // Pass 2: each vertex starts fully on its nearest bone (per part, as above).
   for (let v = 0; v < n; v++) {
-    p[0] = positions[v * 3]; p[1] = positions[v * 3 + 1]; p[2] = positions[v * 3 + 2];
     const isl = islands ? islands.id[v] : -1;
     const nearest = partBone && partBone[isl] >= 0 ? partBone[isl] : nearestOf[v];
     raw[nearest][v] = 1;
-    const bone = bones[nearest];
-    const parentIndex = bone.parent != null ? indexOf.get(bone.parent) : undefined;
-    if (parentIndex !== undefined) {
-      const dj = Math.hypot(p[0] - bone.head[0], p[1] - bone.head[1], p[2] - bone.head[2]);
-      if (dj < blendR) {
-        const t = 1 - dj / blendR;
-        const s = t * t * (3 - 2 * t);      // smoothstep: 1 at the joint, 0 at the edge of the blend
-        const share = 0.5 * s;
-        raw[nearest][v] = 1 - share;
-        raw[parentIndex][v] = share;
-      }
+  }
+
+  // Pass 3: joint blend. At each joint (a bone's head, where it meets its parent), vertices within the
+  // blend radius share weight between the child and the parent. The share depends on which side of the
+  // joint the vertex lies along the child's axis: exactly 50/50 at the joint, moving smoothly to 100% on
+  // the child's side and 0% on the parent's side at the radius. Vertices beyond the radius are unchanged.
+  for (let bi = 0; bi < B; bi++) {
+    const bone = bones[bi];
+    const pi = bone.parent != null ? indexOf.get(bone.parent) : undefined;
+    if (pi === undefined) continue;
+    const R = blendOf(bone, bones[pi], blend);
+    if (!(R > 0)) continue;
+    const J = bone.head;
+    const bl = Math.hypot(bone.tail[0] - J[0], bone.tail[1] - J[1], bone.tail[2] - J[2]) || 1;
+    const dir = [(bone.tail[0] - J[0]) / bl, (bone.tail[1] - J[1]) / bl, (bone.tail[2] - J[2]) / bl];
+    for (let v = 0; v < n; v++) {
+      p[0] = positions[v * 3]; p[1] = positions[v * 3 + 1]; p[2] = positions[v * 3 + 2];
+      const rx = p[0] - J[0], ry = p[1] - J[1], rz = p[2] - J[2];
+      if (rx * rx + ry * ry + rz * rz >= R * R) continue;
+      const axial = rx * dir[0] + ry * dir[1] + rz * dir[2];
+      const sigma = Math.min(1, Math.max(-1, axial / R));
+      const t = (sigma + 1) / 2;
+      const share = t * t * (3 - 2 * t);          // smoothstep: 0 on the parent side, 1 on the child side
+      for (let k = 0; k < B; k++) raw[k][v] = 0;
+      raw[bi][v] = share;
+      raw[pi][v] = 1 - share;
     }
   }
   for (let b = 0; b < B; b++) {
@@ -348,12 +361,18 @@ export function autoWeights(sm, positions, bones, { smoothIterations = 0, adjace
   }
 }
 
-// Joint blending is off by default. Blending a joint shares weight between a limb and its parent,
-// which stretches triangles when the limb's own mesh reaches into the joint area. Rigid limbs
-// (the mannequin's boxes) must stay rigid, so nothing outside the limb moves at all.
-// Organic models can pass an explicit `blend` radius to soften joints.
-function defaultBlend() {
-  return 0;
+// Joint blending: near a joint (the child's head), a vertex shares weight with its parent bone, so the
+// elbow moves gradually between the two bones. The radius scales with the smaller of the two bones,
+// so a long bone does not pull a short one's neighbourhood. Vertices farther than that stay rigid.
+// Callers can pass an explicit `blend` radius to override it (0 turns joint blending off).
+export const JOINT_BLEND_FRACTION = 0.35;
+
+function blendOf(bone, parent, explicit) {
+  if (explicit != null) return explicit;
+  if (!parent) return 0;
+  const lb = Math.hypot(bone.tail[0] - bone.head[0], bone.tail[1] - bone.head[1], bone.tail[2] - bone.head[2]);
+  const lp = Math.hypot(parent.tail[0] - parent.head[0], parent.tail[1] - parent.head[1], parent.tail[2] - parent.head[2]);
+  return JOINT_BLEND_FRACTION * Math.min(lb, lp);
 }
 
 // ---------- brush ----------

@@ -230,3 +230,36 @@ test('islandsOf joins duplicated vertices (split for normals) into one piece', (
   assert.equal(islands.count, 1);
   assert.equal(new Set(islands.id).size, 1);
 });
+
+// Joint blend with the default radius (no explicit blend): a strip of vertices runs along an arm whose
+// forearm joins the upper arm at y = 1. The forearm's share must rise smoothly through the joint,
+// be 50/50 at the joint, and leave vertices far from the joint on one bone only.
+test('joint blend (default): a strip across an elbow transitions smoothly, 50/50 at the joint', async () => {
+  const { createSkinMesh, autoWeights } = await import('../src/skin/data.js');
+  const ys = [];
+  for (let y = 0; y <= 2.0001; y += 0.05) ys.push(+y.toFixed(4));
+  const positions = new Float32Array(ys.length * 3);
+  ys.forEach((y, i) => { positions[i * 3] = 0; positions[i * 3 + 1] = y; positions[i * 3 + 2] = 0; });
+  const sm = createSkinMesh({ armatureId: 'a', vertexCount: ys.length });
+  const bones = [
+    { id: 'upper', parent: null, head: [0, 0, 0], tail: [0, 1, 0] },
+    { id: 'fore', parent: 'upper', head: [0, 1, 0], tail: [0, 2, 0] }
+  ];
+  autoWeights(sm, positions, bones, { smoothIterations: 0 });
+  const fore = sm.groups.get('fore'), upper = sm.groups.get('upper');
+  // Every vertex totals 1.
+  for (let i = 0; i < ys.length; i++) assert.ok(Math.abs(fore[i] + upper[i] - 1) < 1e-6, `sums to 1 at y=${ys[i]}`);
+  // Far from the joint: pure bones (the radius is 0.35 * 1 = 0.35 here).
+  for (let i = 0; i < ys.length; i++) {
+    if (ys[i] <= 0.6) assert.ok(fore[i] < 1e-6, `upper arm stays on upper at y=${ys[i]}`);
+    if (ys[i] >= 1.4) assert.ok(upper[i] < 1e-6, `forearm stays on forearm at y=${ys[i]}`);
+  }
+  // At the joint: an even share.
+  const j = ys.indexOf(1);
+  assert.ok(Math.abs(fore[j] - 0.5) < 1e-6, `50/50 at the joint, got ${fore[j]}`);
+  // In between: the forearm share rises monotonically from the upper side to the forearm side.
+  for (let i = 1; i < ys.length; i++) assert.ok(fore[i] >= fore[i - 1] - 1e-9, `monotonic at y=${ys[i]}`);
+  // And it is a real transition, not a hard edge: some vertices hold a mixed share.
+  const mixed = Array.from(fore).filter((w) => w > 0.05 && w < 0.95).length;
+  assert.ok(mixed >= 4, `a gradual transition has several mixed vertices, got ${mixed}`);
+});
