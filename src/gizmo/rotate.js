@@ -294,6 +294,8 @@ export function createRotateGizmo({ scene }) {
   return {
     show, hide, setStyle, setBusy, setScaleShown, pick, begin, update, end, dispose,
     get style() { return style; },
-    get visible() { return group.visible; }
+    get visible() { return group.visible; },
+    // The axes of the frame frozen for the drag in progress (null when no drag is running).
+    activeAxes() { return dragFrame ? dragFrame.axes : null; }
   };
 }

@@ -23,9 +23,11 @@ export const COLOR = { x: 0xf06a62, y: 0x9dff8e, z: 0x8c9cff, free: 0xa0705a };
 const FREE_OPACITY = 0.55;
 const ACTIVE_COLOR = 0xffd23f;   // the handle being dragged turns yellow
 const DIMMED_OPACITY = 0.2;      // other handles fade while one is dragged
-const ARROW_LENGTH = 1.3;        // arrow shaft length, in gizmo units (1 unit = ring radius)
-const TIP_START = 1.3;           // diamond tip sits beyond the ring, so it is outside the arc
+const ARROW_LENGTH = 1.4;        // arrow shaft length, in gizmo units (1 unit = ring radius)
+const TIP_START = 1.4;           // diamond tip sits beyond the ring, so it is outside the arc
 const TIP_LENGTH = 0.22;
+const ARROW_GRAB_FROM = 1.4;     // arrows are grabbable only at their outer end, clear of the arc band
+const ARROW_HIT_PX = 12;         // and only within this radius, so the band (about 22 px) stays with the arc
 
 // Sizes are in screen pixels, so the gizmo keeps the same size on any zoom level.
 export const DEFAULT_STYLE = {
@@ -38,6 +40,8 @@ export const DEFAULT_STYLE = {
 const AXIS_INDEX = { x: 0, y: 1, z: 2 };
 const PLANE_OFFSET = 0.35;  // plane squares sit this far along each of their two axes (gizmo units)
 const PLANE_SIZE = 0.2;
+const FREE_HIT_PX = 20;     // the centre disk: first priority, sized to its drawn disk plus a finger margin
+const PLANE_HIT_PX = 14;    // a plane square is grabbed only on its own footprint, clear of the arc band
 
 export function createMoveGizmo({ scene }) {
   const style = { ...DEFAULT_STYLE };
@@ -161,22 +165,25 @@ export function createMoveGizmo({ scene }) {
     const p = { x: clientX, y: clientY };
     const L = style.sizePx * unitsPerPx;
     let best = null;
-    const consider = (id, dist, priority) => {
-      if (dist > style.hitPx) return;
+    const consider = (id, dist, priority, radius = style.hitPx) => {
+      if (dist > radius) return;
       if (!best || priority < best.priority || (priority === best.priority && dist < best.dist)) {
         best = { id, dist, priority };
       }
     };
     const c0 = toScreen(origin);
-    consider('free', Math.hypot(p.x - c0.x, p.y - c0.y), 0);
+    consider('free', Math.hypot(p.x - c0.x, p.y - c0.y), 0, FREE_HIT_PX);
     for (const [id, def] of Object.entries(PLANES)) {
       const off = add(scale(axes[def.u], PLANE_OFFSET * L), scale(axes[def.v], PLANE_OFFSET * L));
       const c = toScreen(add(origin, off));
-      consider(id, Math.hypot(p.x - c.x, p.y - c.y), 1);
+      consider(id, Math.hypot(p.x - c.x, p.y - c.y), 1, PLANE_HIT_PX);
     }
+    // An arrow is grabbed only beyond its arc's band (from ARROW_GRAB_FROM on), so the arrow never
+    // competes with any arc: inside the rings, a press always belongs to the arc.
     for (const k of ['x', 'y', 'z']) {
+      const from = toScreen(add(origin, scale(axisOf(k), ARROW_GRAB_FROM * L)));
       const tip = toScreen(add(origin, scale(axisOf(k), TIP_START * L + TIP_LENGTH * L)));
-      consider(k, distanceToSegment(p, c0, tip), 2);
+      consider(k, distanceToSegment(p, from, tip), 2, ARROW_HIT_PX);
     }
     return best ? best.id : null;
   }

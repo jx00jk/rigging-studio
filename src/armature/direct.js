@@ -151,8 +151,11 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     const wpp = worldPerPixel(mid);
     const axes = gizmoAxes(solvedBone);
     rotateGizmo.setScaleShown(store.getMode() === 'edit');
-    moveGizmo.show(mid, wpp, axes);
+    // While an arc is dragged its frame is frozen; the arrows use the same axes, or they drift off it.
+    const arrowAxes = rotateGizmo.activeAxes() || axes;
+    moveGizmo.show(mid, wpp, arrowAxes);
     rotateGizmo.show({ center: mid, worldPerPx: wpp, axes, ...cameraAxes() });
+
   }
 
   function placeHandles() {
@@ -277,10 +280,11 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       }
       const handle = moveGizmo.pick(clientX, clientY, toScreen);
       const part = rotateGizmo.pick(clientX, clientY, toScreen);
-      // A press on a ring's band turns that ring, and only that ring. The move handles (arrows, plane
-      // squares, centre disk) take presses only where no ring is, so a ring can never translate the bone.
-      if (part) return { kind: 'rotate', part, armId: arm.id, boneId: bone.id };
+      // Order: the centre disk, then the arrows and plane squares (move.pick ranks the centre first), then
+      // the arcs. An arrow crossing an arc can take that press; each arc has its own band, so it is still
+      // reachable everywhere the arrows are not.
       if (handle) return { kind: 'move', handle, armId: arm.id, boneId: bone.id };
+      if (part) return { kind: 'rotate', part, armId: arm.id, boneId: bone.id };
     }
     // Bodies of the active armature (nearest first). A body press only selects the bone.
     const sel = store.getSelection();
