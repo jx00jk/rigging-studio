@@ -14,7 +14,7 @@
 
 import {
   vsub, vlen, vnorm, qFromTo, qFromEulerDeg, compose, identity,
-  mmul, rigidInverse, transformPoint, translationOf, qnorm
+  mmul, rigidInverse, transformPoint, translationOf, qnorm, qmul, qFromAxisAngle
 } from './math.js';
 
 // Rotation of a bone's pose as a quaternion: rot when stored, otherwise the legacy Euler angles.
@@ -37,10 +37,32 @@ export function boneDirection(bone) {
   return vnorm(vsub(bone.tail, bone.head));
 }
 
-export function restFrame(bone) {
+// Twist of the bone about its own length (its roll), in radians. Old files have none: 0.
+export function rollOf(bone) {
+  return Number.isFinite(bone.roll) ? bone.roll : 0;
+}
+
+// Rest orientation: local +Y runs along the bone, then the bone is turned by its roll about that line.
+// With roll 0 this is the plain swing from +Y onto the bone direction, as before.
+export function restQuat(bone) {
   const dir = boneDirection(bone);
   const q = qFromTo([0, 1, 0], dir.some((v) => v !== 0) ? dir : [0, 1, 0]);
-  return compose(q, bone.head);
+  const r = rollOf(bone);
+  return r === 0 ? q : qmul(q, qFromAxisAngle([0, 1, 0], r));
+}
+
+export function restFrame(bone) {
+  return compose(restQuat(bone), bone.head);
+}
+
+// The roll that makes a bone pointing along `dir` have orientation `frameQuat`.
+// The orientation must already have +Y along dir; only its twist about +Y is kept.
+export function rollForFrame(dir, frameQuat) {
+  const n = dir.some((v) => v !== 0) ? dir : [0, 1, 0];
+  const q = qFromTo([0, 1, 0], n);
+  const conj = [-q[0], -q[1], -q[2], q[3]];
+  const m = qmul(conj, frameQuat);
+  return 2 * Math.atan2(m[1], m[3]);
 }
 
 // Pivot modes: 'center' (default), 'head', 'tail', or 'custom' (a stored bone.pivot point).

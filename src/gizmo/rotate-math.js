@@ -7,7 +7,7 @@
 
 import { solveArmature, restFrame, poseTransform, pivotLocalOf } from '../armature/skeleton.js';
 import {
-  mmul, rigidInverse, transformPoint, compose, qFromMatrix, qnorm, qFromAxisAngle, qrotate, qFromTo,
+  mmul, rigidInverse, transformPoint, compose, qFromMatrix, qnorm, qFromAxisAngle, qrotate,
   translationOf, identity, vsub, qmul
 } from '../armature/math.js';
 
@@ -29,18 +29,6 @@ export function boneFrames(armature, solved, boneId) {
 export function pivotWorld(armature, boneId, solved = solveArmature(armature)) {
   const f = boneFrames(armature, solved, boneId);
   return transformPoint(f.W, f.pivotLocal);
-}
-
-// The gizmo frame is carried along the bone instead of being re-derived from the solver each time.
-// The solver's frame is built from the bone direction alone, so it twists sharply when the bone passes
-// straight down; carrying the frame keeps it continuous. Each step the previous frame is turned by the
-// smallest rotation that takes the old bone direction (y) to the new one, which is what a bone's
-// local axes do when the bone turns. With no previous frame the solver frame is used as it is.
-export function transportAxes(prev, next) {
-  if (!prev) return next;
-  const turn = qFromTo(prev.y, next.y);
-  const carry = (v) => qrotate(turn, v);
-  return { x: carry(prev.x), y: next.y.slice(), z: carry(prev.z) };
 }
 
 // The bone's own axes in world space, as unit vectors {x, y, z}. The gizmo is drawn along them,
@@ -149,7 +137,8 @@ export function arcAngleStep(axis, centre, prevHit, curHit) {
   return signedAngleAbout(axis, u, v);
 }
 
-// Facing limits: below this dot product the pointer ray is too close to the plane.
-const ARC_MIN_FACING = 0.25;
+// A ray only fails to hit a ring plane when it is (nearly) parallel to it. Rings seen edge-on, like the
+// green Y ring from a low camera, still hit exactly, so they use the same rule as the other rings.
+const ARC_MIN_FACING = 0.02;
 // Pointer hits closer than this (world units) to the centre give no direction.
 const ARC_MIN_RADIUS = 1e-6;

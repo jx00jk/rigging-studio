@@ -5,7 +5,7 @@
   "description": "Rigging Studio: mobile PWA for preparing 3D characters for animation",
   "type": "module",
   "scripts": {
-    "test": "node --test tests/unit.test.mjs tests/armature.test.mjs tests/skin.test.mjs tests/projectio.test.mjs tests/gizmo.test.mjs tests/rotate.test.mjs tests/scale.test.mjs tests/move.test.mjs tests/rigid-parts.test.mjs tests/joint.test.mjs tests/arc-angle.test.mjs",
+    "test": "node --test tests/unit.test.mjs tests/armature.test.mjs tests/skin.test.mjs tests/projectio.test.mjs tests/gizmo.test.mjs tests/rotate.test.mjs tests/scale.test.mjs tests/move.test.mjs tests/rigid-parts.test.mjs tests/joint.test.mjs tests/arc-angle.test.mjs tests/roll.test.mjs",
     "serve": "npx --yes http-server -p 8080 -c-1 ."
   },
   "license": "UNLICENSED"

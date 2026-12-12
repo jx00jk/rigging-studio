@@ -25,6 +25,10 @@ test('plane hit: the pointer ray meets the rotation plane at the right point', (
 
 test('plane hit: a ray nearly parallel to the plane gives no hit (the caller falls back)', () => {
   assert.equal(planeHit([0, 0, 5], [1, 0, 0], [0, 0, 0], [0, 0, 1]), null);
+  // A grazing ray (facing 0.2) still hits the plane exactly: an edge-on ring must behave like the others.
+  const graze = planeHit([-5, 1, -1], [1, 0, 0.2], [0, 0, 0], [0, 0, 1]);
+  assert.ok(graze, 'grazing ray should hit');
+  close(graze, [0, 1, 0]);
 });
 
 test('no jump at the start: a pointer that does not move gives a zero step', () => {
@@ -102,31 +106,4 @@ test('a finger that wanders across 180 degrees and past 360 keeps turning smooth
   }
   assert.ok(maxStep < 0.02, `no large steps, largest ${maxStep}`);
   near(total, 2 * Math.PI * 1.25, 1e-6);
-});
-
-// Frame continuity: the carried frame turns with the bone (its y follows the bone) and stays
-// orthonormal and continuous when the bone passes straight down.
-import { transportAxes } from '../src/gizmo/rotate-math.js';
-const unitAxes = (ang) => ({ x: [Math.cos(ang), 0, -Math.sin(ang)], y: [Math.sin(ang), 0, Math.cos(ang)], z: [0, 1, 0] });
-test('transportAxes: no previous frame returns the solver frame', () => {
-  const f = { x: [1, 0, 0], y: [0, 0, 1], z: [0, -1, 0] };
-  assert.deepEqual(transportAxes(null, f), f);
-});
-test('transportAxes: y follows the new bone direction and the frame stays orthonormal', () => {
-  let prev = null;
-  for (let i = 0; i <= 40; i++) {
-    const ang = (i / 40) * Math.PI * 1.2;      // the bone swings past straight down
-    const next = unitAxes(ang);
-    const out = transportAxes(prev, next);
-    close(out.y, next.y);
-    near(out.x[0] * out.y[0] + out.x[1] * out.y[1] + out.x[2] * out.y[2], 0, 1e-9);
-    near(out.z[0] * out.z[0] + out.z[1] * out.z[1] + out.z[2] * out.z[2], 1, 1e-9);
-    prev = out;
-  }
-});
-test('transportAxes: a small bone turn moves the frame a small amount (no jump near straight down)', () => {
-  const a = transportAxes(unitAxes(Math.PI - 0.002), unitAxes(Math.PI - 0.002));
-  const b = transportAxes(a, unitAxes(Math.PI + 0.002));
-  const d = Math.acos(Math.min(1, b.x[0] * a.x[0] + b.x[1] * a.x[1] + b.x[2] * a.x[2]));
-  assert.ok(d < 0.01, `frame moved ${d} rad for a 0.004 rad bone turn`);
 });

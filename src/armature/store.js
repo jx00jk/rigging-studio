@@ -3,8 +3,8 @@
 // undo history, and notifies listeners. Selection and mode are not undoable.
 
 import { solveJointDrag } from './joint.js';
-import { MIN_BONE_LENGTH, boneLength, boneDirection, restFrame, poseQuat, solveArmature, pivotLocalOf, pivotModeOf, PIVOT_MODES } from './skeleton.js';
-import { qFromEulerDeg as qFromEulerDegLocal, qrotate as qrotateLocal, eulerDegFromQuat, qnorm, qFromMatrix, compose, mmul, rigidInverse, transformPoint } from './math.js';
+import { MIN_BONE_LENGTH, boneLength, boneDirection, restFrame, restQuat, rollOf, rollForFrame, poseQuat, solveArmature, pivotLocalOf, pivotModeOf, PIVOT_MODES } from './skeleton.js';
+import { qFromEulerDeg as qFromEulerDegLocal, qrotate as qrotateLocal, eulerDegFromQuat, qnorm, qFromMatrix, compose, mmul, rigidInverse, transformPoint, qmul, qFromTo, vsub as vsubLocal, vnorm as vnormLocal } from './math.js';
 
 const HISTORY_LIMIT = 100;
 export const STATE_VERSION = 1;
@@ -185,10 +185,16 @@ function rotateWithConnected(arm, bone, rd, centre, seen) {
     const r = qrotateLocal(rd, d);
     return [centre[0] + r[0], centre[1] + r[1], centre[2] + r[2]];
   };
+  // The bone's frame turns with the same rotation, so its twist is carried exactly (no jump, and a turn
+  // about the bone's own axis changes the roll and therefore the X and Z axes).
+  const frame = qmul(rd, restQuat(bone));
   bone.head = turn(bone.head);
   bone.tail = turn(bone.tail);
+  bone.roll = rollForFrame(boneDirection(bone), frame);
   for (const child of connected) rotateWithConnected(arm, child, rd, centre, seen);
 }
+
+
 
 export function createArmatureStore(initial = null) {
   let state = initial ? cloneState(initial) : emptyState();
@@ -443,7 +449,8 @@ export function createArmatureStore(initial = null) {
           rot: src.rot ? [...src.rot] : null,
           poseShift: src.poseShift ? [...src.poseShift] : null,
           pivot: src.pivot ? [...src.pivot] : null,
-          pivotMode: src.pivotMode
+          pivotMode: src.pivotMode,
+          roll: rollOf(src)
         });
         return id;
       });

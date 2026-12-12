@@ -24,7 +24,7 @@ import { solveArmature } from './skeleton.js';
 import { boneGeometry } from './view.js';
 import { createMoveGizmo } from '../gizmo/move.js';
 import { createRotateGizmo } from '../gizmo/rotate.js';
-import { gizmoAxes, transportAxes, turnedPose, movedPose, pivotWorld } from '../gizmo/rotate-math.js';
+import { gizmoAxes, turnedPose, movedPose, pivotWorld } from '../gizmo/rotate-math.js';
 import { createTrail } from '../gizmo/trail.js';
 
 const HANDLE_PX = 26;          // hit radius around a joint, in CSS pixels
@@ -78,7 +78,6 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
   const pointers = new Set(); // ids of the pointers currently down (a second finger hands the gesture to the camera)
   let gestureSeq = 0;
   let pendingMove = null;
-  let lastAxes = null;   // { id, axes }: the frame last shown for a bone (keeps it continuous)
   let raf = 0;
 
   // ---------- targets ----------
@@ -150,11 +149,8 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     const solvedBone = solved.get(target.bone.id);
     const mid = gizmoCentre(target.arm, target.bone, solved);
     const wpp = worldPerPixel(mid);
-    // The frame is carried along the bone, so it stays continuous through turns (see transportAxes).
-    const raw = gizmoAxes(solvedBone);
-    const carried = lastAxes && lastAxes.id === target.bone.id ? lastAxes.axes : null;
-    const axes = transportAxes(carried, raw);
-    lastAxes = { id: target.bone.id, axes };
+    // The bone's own frame, straight from the solver (its roll is part of the rest transform).
+    const axes = gizmoAxes(solvedBone);
     rotateGizmo.setScaleShown(store.getMode() === 'edit');
     // Visuals always use the live bone frame, so rings and arrows follow the bone during a drag.
     // The frozen session axis is used only for the drag math (inside the rotate gizmo).
@@ -275,7 +271,11 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     const target = activeTarget();
     if (target) {
       const { arm, bone } = target;
-      // Joints first (edit mode only): they must always work.
+      // The centre disk always wins, whatever the pivot mode: with Head or Tail chosen it sits on a joint.
+      if (moveGizmo.pick(clientX, clientY, toScreen) === 'free') {
+        return { kind: 'move', handle: 'free', armId: arm.id, boneId: bone.id };
+      }
+      // Joints next (edit mode only): they must always work.
       const posed = posedEnds(arm, bone);
       for (const end of store.getMode() === 'edit' ? ['head', 'tail'] : []) {
         const s = toScreen(posed[end]);
