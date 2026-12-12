@@ -48,6 +48,13 @@
     <div id="armBar" class="armbar" hidden>
       <div class="armbar-row">
         <label class="check"><input type="checkbox" id="gizmoToggle" checked> <span data-i18n="arm.gizmo">gizmo</span></label>
+        <div id="pivotSeg" class="seg" role="group" aria-label="Pivot" hidden>
+          <span class="seg-label">Pivot</span>
+          <button type="button" class="seg-btn" data-pivot="center">Center</button>
+          <button type="button" class="seg-btn" data-pivot="head">Head</button>
+          <button type="button" class="seg-btn" data-pivot="tail">Tail</button>
+          <button type="button" class="seg-btn" data-pivot="custom" id="pivotCustomBtn" hidden>Custom</button>
+        </div>
       </div>
       <div class="armbar-row">
         <button class="btn" id="armModeBtn" data-i18n="arm.mode.object">عرض</button>
@@ -114,17 +121,6 @@
           <button class="btn danger" id="boneDelRecBtn" data-i18n="arm.delRec">حذف مع الفروع</button>
         </div>
         <pre id="boneInfo" class="info"></pre>
-      </div>
-
-      <div id="pivotRow" class="section" hidden>
-        <label class="field"><span>نقطة الدوران (Pivot)</span>
-          <select id="pivotSelect">
-            <option value="center">مركز العظمة</option>
-            <option value="head">مفصل البداية (Head)</option>
-            <option value="tail">مفصل النهاية (Tail)</option>
-            <option value="custom" id="pivotCustomOpt" hidden>نقطة مخصصة</option>
-          </select>
-        </label>
       </div>
 
       <div id="editSection" class="section" hidden>

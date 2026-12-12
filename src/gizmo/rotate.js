@@ -64,8 +64,9 @@ export function createRotateGizmo({ scene }) {
   let activeId = null;     // part being dragged by this gizmo
   let busy = false;        // a part of the move gizmo is being dragged
   let arcMesh = null;      // yellow arc drawn during a drag
-  // The frame frozen at the start of a drag. While it is set, rings, the yellow arc and the turn axis
-  // all use it, so the ring's plane and axis cannot drift as the bone turns (no gyroscope feel).
+  // The frame frozen at the start of a drag. While it is set, the yellow arc and the turn axis use it,
+  // so the ring's plane and axis cannot drift as the bone turns (no gyroscope feel). Rings themselves
+  // are drawn from the live frame (see show()).
   let dragFrame = null;
   const liveFrame = () => dragFrame || cur;
 
@@ -130,7 +131,8 @@ export function createRotateGizmo({ scene }) {
     group.position.set(...frame.center);
     group.scale.setScalar(style.sizePx * frame.worldPerPx);
     for (const id of RING_IDS) {
-      const b = basisFor(id, liveFrame());
+      // Rings follow the live frame every frame, so they stay on the bone during a drag.
+      const b = basisFor(id, cur);
       parts[id].mesh.quaternion.setFromRotationMatrix(basisMatrix(b.e1, b.e2, b.axis));
     }
     refreshColours();

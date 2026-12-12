@@ -24,7 +24,7 @@ import { solveArmature } from './skeleton.js';
 import { boneGeometry } from './view.js';
 import { createMoveGizmo } from '../gizmo/move.js';
 import { createRotateGizmo } from '../gizmo/rotate.js';
-import { gizmoAxes, turnedPose, movedPose, pivotWorld } from '../gizmo/rotate-math.js';
+import { gizmoAxes, transportAxes, turnedPose, movedPose, pivotWorld } from '../gizmo/rotate-math.js';
 import { createTrail } from '../gizmo/trail.js';
 
 const HANDLE_PX = 26;          // hit radius around a joint, in CSS pixels
@@ -75,9 +75,10 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
   const trail = createTrail();
 
   let drag = null;       // active gesture
-  let pointers = 0;      // active pointer count (a second finger hands the gesture to the camera)
+  const pointers = new Set(); // ids of the pointers currently down (a second finger hands the gesture to the camera)
   let gestureSeq = 0;
   let pendingMove = null;
+  let lastAxes = null;   // { id, axes }: the frame last shown for a bone (keeps it continuous)
   let raf = 0;
 
   // ---------- targets ----------
@@ -149,11 +150,15 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     const solvedBone = solved.get(target.bone.id);
     const mid = gizmoCentre(target.arm, target.bone, solved);
     const wpp = worldPerPixel(mid);
-    const axes = gizmoAxes(solvedBone);
+    // The frame is carried along the bone, so it stays continuous through turns (see transportAxes).
+    const raw = gizmoAxes(solvedBone);
+    const carried = lastAxes && lastAxes.id === target.bone.id ? lastAxes.axes : null;
+    const axes = transportAxes(carried, raw);
+    lastAxes = { id: target.bone.id, axes };
     rotateGizmo.setScaleShown(store.getMode() === 'edit');
-    // While an arc is dragged its frame is frozen; the arrows use the same axes, or they drift off it.
-    const arrowAxes = rotateGizmo.activeAxes() || axes;
-    moveGizmo.show(mid, wpp, arrowAxes);
+    // Visuals always use the live bone frame, so rings and arrows follow the bone during a drag.
+    // The frozen session axis is used only for the drag math (inside the rotate gizmo).
+    moveGizmo.show(mid, wpp, axes);
     rotateGizmo.show({ center: mid, worldPerPx: wpp, axes, ...cameraAxes() });
 
   }
@@ -432,12 +437,13 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
   }
 
   function onDown(e) {
-    pointers++;
-    if (pointers > 1) {
+    pointers.add(e.pointerId);
+    if (pointers.size > 1) {
       // second finger: hand the gesture to the camera (pinch/pan)
       if (drag) endDrag();
       return;
     }
+    if (drag) return; // one gesture at a time
     if (!shouldHandle() || e.button > 0) return;
     const hit = hitTest(e.clientX, e.clientY);
     if (!hit) {
@@ -450,6 +456,9 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
       return;
     }
     if (!startDrag(hit, e)) return;
+    drag.pointerId = e.pointerId;
+    // Capture the drag pointer so its moves and up keep arriving while the finger is off the arc or canvas.
+    try { container.setPointerCapture(e.pointerId); } catch (err) { /* capture is best effort */ }
     viewport.controls.enabled = false;
     e.stopPropagation();
   }
@@ -457,7 +466,7 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
   // Pointer moves arrive faster than the screen refreshes. Keep only the latest position and
   // apply it once per frame: one store update and one redraw per frame instead of per event.
   function onMove(e) {
-    if (!drag) return;
+    if (!drag || e.pointerId !== drag.pointerId) return;
     pendingMove = { clientX: e.clientX, clientY: e.clientY };
     if (!raf) {
       raf = requestAnimationFrame(() => {
@@ -468,15 +477,26 @@ export function createDirectManipulation({ viewport, store, container, shouldHan
     }
   }
 
-  function onUp() {
-    pointers = Math.max(0, pointers - 1);
-    endDrag();
+  // Only the drag's own pointer ends the drag. Other pointers just leave the set.
+  function onUp(e) {
+    pointers.delete(e.pointerId);
+    if (drag && e.pointerId === drag.pointerId) endDrag();
+  }
+
+  // Capture can be taken away by the browser (e.g. a system gesture) while the finger is still down.
+  // The drag keeps going; the capture is restored once. A real pointerup or pointercancel ends it.
+  function onLostCapture(e) {
+    if (!drag || e.pointerId !== drag.pointerId || !pointers.has(e.pointerId)) return;
+    try { container.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
   }
 
   container.addEventListener('pointerdown', onDown, { capture: true });
+  container.addEventListener('lostpointercapture', onLostCapture);
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onUp);
+  // If the browser loses a pointer's end event (e.g. the finger leaves the window), forget it.
+  window.addEventListener('blur', () => pointers.clear());
 
   return {
     dispose() {

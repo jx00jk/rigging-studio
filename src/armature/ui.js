@@ -40,9 +40,8 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
     delRecBtn: $('boneDelRecBtn'),
     info: $('boneInfo'),
     editSection: $('editSection'),
-    pivotRow: $('pivotRow'),
-    pivotSelect: $('pivotSelect'),
-    pivotCustomOpt: $('pivotCustomOpt'),
+    pivotSeg: $('pivotSeg'),
+    pivotCustomBtn: $('pivotCustomBtn'),
     poseSection: $('poseSection'),
     poseX: $('poseX'),
     poseY: $('poseY'),
@@ -235,11 +234,17 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
       }
     }
     el.editSection.hidden = mode !== 'edit' || !activeBone;
-    // The pivot choice: centre, head, tail, or the stored custom point. Shown for the active bone.
-    el.pivotRow.hidden = !activeBone || mode === 'object';
+    // The pivot choice lives in the top bar: centre, head, tail, or the stored custom point.
+    // Shown in Edit and Pose for the active bone.
+    el.pivotSeg.hidden = !activeBone || mode === 'object';
     if (activeBone) {
-      el.pivotCustomOpt.hidden = !activeBone.pivot;
-      el.pivotSelect.value = pivotModeOf(activeBone);
+      const current = pivotModeOf(activeBone);
+      el.pivotCustomBtn.hidden = !activeBone.pivot && current !== 'custom';
+      for (const btn of el.pivotSeg.querySelectorAll('.seg-btn')) {
+        const on = btn.dataset.pivot === current;
+        btn.classList.toggle('on', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
     }
     el.poseSection.hidden = gizmoOn
       ? mode !== 'pose' || !activeBone || !el.showPoseNumbers.checked
@@ -510,11 +515,14 @@ export function mountArmatureUI({ viewport, store, container, t, toast, isPainti
   });
 
   el.showPoseNumbers.addEventListener('change', render);
-  el.pivotSelect.addEventListener('change', () => {
+  // Pivot buttons: the bone stays selected; the gizmo centre moves at once (store notifies the view).
+  el.pivotSeg.addEventListener('click', (e) => {
+    const btn = e.target.closest && e.target.closest('.seg-btn');
+    if (!btn || btn.hidden) return;
     const sel = store.getSelection();
     if (!sel.armatureId || !sel.activeBoneId) return;
     try {
-      store.setPivotMode(sel.armatureId, sel.activeBoneId, el.pivotSelect.value);
+      store.setPivotMode(sel.armatureId, sel.activeBoneId, btn.dataset.pivot);
     } catch (err) {
       toast(String(err.message || err), { error: true });
     }

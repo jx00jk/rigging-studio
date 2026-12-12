@@ -307,6 +307,17 @@ input[type="range"].input { padding: 0; min-height: 28px; }
 .bone-label.selected { color: #f2c14e; border-color: #f2c14e; }
 
 .armbar[hidden] { display: none; }
+/* Pivot selector in the top bar: one touch-sized segmented control. */
+.seg { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: center; }
+.seg[hidden], .seg-btn[hidden] { display: none; }
+.seg-label { font-size: 13px; color: var(--muted); padding: 0 4px; }
+.seg-btn {
+  min-height: 40px; min-width: 52px; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: var(--bg-3); color: var(--text); font-size: 13px; cursor: pointer;
+  touch-action: manipulation;
+}
+.seg-btn.on { background: var(--accent-2); border-color: var(--accent); color: #fff; font-weight: 700; }
 
 /* Touch-friendly controls for bone editing: at least 44px targets. */
 #armBar .btn, #editSection .btn, #poseSection .btn, #armatureTab .btn {
